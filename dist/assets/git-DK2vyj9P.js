@@ -18022,26 +18022,6 @@ var identity = (a) => a;
 */
 var constant = (value) => () => value;
 /**
-* Returns `true` when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that returns `true` on every invocation.
-*
-* **Example** (Returning true from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constTrue() // => true
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
-var constTrue = /*#__PURE__*/ constant(true);
-/**
 * Returns `false` when called.
 *
 * **When to use**
@@ -18179,42 +18159,55 @@ function memoizeIdempotent(f) {
 	};
 }
 // node_modules/effect/dist/internal/equal.js
+var errorSiteKeys = [
+	"line",
+	"column",
+	"sourceURL",
+	"originalLine",
+	"originalColumn"
+];
+var ownKeys = (obj) => {
+	const names = Object.getOwnPropertyNames(obj);
+	const syms = Object.getOwnPropertySymbols(obj);
+	return syms.length > 0 ? [...names, ...syms] : names;
+};
 /** @internal */
 var getAllObjectKeys = (obj) => {
-	const keys = new Set(Reflect.ownKeys(obj));
-	if (obj.constructor === Object) return keys;
-	if (obj instanceof Error) keys.delete("stack");
+	const own = ownKeys(obj);
 	const proto = Object.getPrototypeOf(obj);
+	if (proto === Object.prototype || proto === null) return own;
+	const keys = new Set(own);
+	if (obj instanceof Error) {
+		keys.delete("stack");
+		for (const key of errorSiteKeys) if (!Object.prototype.propertyIsEnumerable.call(obj, key)) keys.delete(key);
+	}
 	let current = proto;
 	while (current !== null && current !== Object.prototype) {
-		const ownKeys = Reflect.ownKeys(current);
-		for (let i = 0; i < ownKeys.length; i++) keys.add(ownKeys[i]);
+		for (const key of ownKeys(current)) keys.add(key);
 		current = Object.getPrototypeOf(current);
 	}
-	if (keys.has("constructor") && typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
+	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
 	return keys;
 };
 /** @internal */
 var byReferenceInstances = /*#__PURE__*/ new WeakSet();
 /** @internal */
-var viewBytes = (view) => new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
-/** @internal */
-var isArrayBufferLike = (u) => u instanceof ArrayBuffer || typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer;
+var objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
 /**
 * Returns `undefined` for detached buffers, which can no longer be read.
 *
 * @internal
 */
-var bufferBytes = (buffer) => {
+var toBytes = (u, kind) => {
 	try {
-		return new Uint8Array(buffer);
+		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
 	} catch {
 		return;
 	}
 };
-// node_modules/effect/dist/internal/hash.js
 /**
-* Back-edge count used to avoid caching entry-point-dependent hashes.
+* Back-edge count used to avoid caching entry-point-dependent hashes and
+* comparisons.
 *
 * @internal
 */
@@ -18223,6 +18216,706 @@ var backEdges = 0;
 var addBackEdge = () => {
 	backEdges++;
 };
+/** @internal */
+var hashCache = /*#__PURE__*/ new WeakMap();
+/** @internal */
+var mix = (h) => {
+	h ^= h >>> 16;
+	h = Math.imul(h, 2246822507);
+	h ^= h >>> 13;
+	h = Math.imul(h, 3266489909);
+	return h ^ h >>> 16;
+};
+/**
+* Data-first `Hash.combine` used by `Hash.ts` and runtime data types so
+* hashing does not pull in `Function.dual`.
+*
+* @internal
+*/
+var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
+// node_modules/effect/dist/internal/predicate.js
+/**
+* Data-first `Predicate.hasProperty`.
+*
+* The guards of the runtime data types call this directly, so bundles that only
+* run an effect do not carry `Function.dual` for the curried form.
+*
+* @internal
+*/
+var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
+// node_modules/effect/dist/Hash.js
+/**
+* Computes Effect hash values and defines the interface for objects that want
+* to provide their own hash implementation. Hashes are small numeric
+* fingerprints used by Effect data structures to bucket values quickly; they
+* are not cryptographic digests and they are not proof that two values are
+* equal. The module also includes helpers for primitive, structure, array, and
+* reference-based hashes, plus functions for combining and optimizing numeric
+* hash values.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Defines the unique identifier used to identify objects that implement the Hash interface.
+*
+* **When to use**
+*
+* Use as the computed property key for the method that supplies a custom hash
+* value on a `Hash` implementor.
+*
+* @see {@link Hash} for the interface implemented with this symbol
+* @see {@link isHash} for checking whether a value implements `Hash`
+* @see {@link hash} for computing hash values
+*
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol$1 = "~effect/Hash";
+/**
+* Computes a hash value for any given value.
+*
+* **When to use**
+*
+* Use to compute an Effect hash for primitives, collections, and hashable
+* objects.
+*
+* **Details**
+*
+* This function can hash primitives (numbers, strings, booleans, etc.) as well as
+* objects, arrays, and other complex data structures. It automatically handles
+* different types and provides a consistent hash value for equivalent inputs.
+*
+* **Gotchas**
+*
+* Objects being hashed must be treated as immutable after their first hash
+* computation. Hash results are cached, so mutating an object after hashing will
+* lead to stale cached values and broken hash-based operations. For mutable
+* objects, implement a custom `Hash` interface that hashes the object reference
+* rather than its content.
+*
+* **Example** (Hashing different values)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.hash(42) === Hash.hash(42) // => true
+* Hash.hash("hello") === Hash.hash("hello") // => true
+* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var hash = (self) => {
+	switch (typeof self) {
+		case "number": return number$1(self);
+		case "bigint": return string$1(self.toString(10));
+		case "string": return string$1(self);
+		case "function":
+		case "object": {
+			if (self === null) break;
+			const kind = objectKind(self);
+			if (kind === 1) {
+				if (Number.isNaN(self.getTime())) return string$1("Invalid Date");
+				return string$1(self.toISOString());
+			} else if (kind === 2) return string$1(self.toString());
+			else {
+				if (byReferenceInstances.has(self)) return random(self);
+				const cached = hashCache.get(self);
+				if (cached !== void 0) return cached;
+				if (visitedObjects.has(self)) {
+					addBackEdge();
+					return string$1("[Circular]");
+				}
+				visitedObjects.add(self);
+				const seen = backEdges;
+				let h;
+				try {
+					if (isHash(self)) h = self[symbol$1]();
+					else if (typeof self === "function") h = random(self);
+					else if (kind >= 7) {
+						const bytes = toBytes(self, kind);
+						h = bytes === void 0 ? random(self) : hashIndexed(bytes);
+					} else if (kind >= 5) h = hashIndexed(self);
+					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
+					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
+					else h = structure(self);
+				} finally {
+					visitedObjects.delete(self);
+				}
+				if (seen === backEdges) hashCache.set(self, h);
+				return h;
+			}
+		}
+	}
+	return optimize(mix(string$1(String(self))));
+};
+/**
+* Generates a random hash value for an object and caches it.
+*
+* **When to use**
+*
+* Use to hash an object by reference identity instead of structural content.
+*
+* **Details**
+*
+* This function creates a random hash value for objects that don't have their own
+* hash implementation. The hash value is cached using a WeakMap, so the same object
+* will always return the same hash value during its lifetime.
+*
+* **Example** (Hashing objects by reference)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { a: 1 }
+* const obj2 = { a: 1 }
+*
+* Hash.random(obj1) === Hash.random(obj1) // => true
+*
+* typeof Hash.random(obj2) // => "number"
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var random = (self) => {
+	let h = randomHashCache.get(self);
+	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
+	return h;
+};
+/**
+* Combines two hash values into a single hash value.
+*
+* **When to use**
+*
+* Use to build a hash for a composite value by folding together hash values for
+* its parts.
+*
+* **Details**
+*
+* Supports direct and pipeable usage. Argument order affects the result.
+*
+* **Example** (Combining hash values)
+*
+* ```ts import.meta.vitest
+* import { Hash, pipe } from "effect"
+*
+* const hash1 = Hash.hash("hello")
+* const hash2 = Hash.hash("world")
+*
+* const combined = Hash.combine(hash2)(hash1)
+* combined === pipe(hash1, Hash.combine(hash2)) // => true
+* ```
+*
+* @see {@link hash} for computing hash values from arbitrary inputs
+* @see {@link structureKeys} for hashing selected object fields without manual combination
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var combine = /*#__PURE__*/ dual(2, combine$1);
+/**
+* Applies bit manipulation techniques to optimize a hash value.
+*
+* **When to use**
+*
+* Use to improve the bit distribution of a raw numeric hash value.
+*
+* **Details**
+*
+* This function takes a hash value and applies bitwise operations to improve
+* the distribution of hash values, reducing the likelihood of collisions.
+*
+* **Example** (Optimizing a hash value)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.optimize(1234567890) // => 160826066
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+/**
+* Checks whether a value implements the Hash interface.
+*
+* **When to use**
+*
+* Use to detect whether an unknown value provides a custom hash implementation.
+*
+* **Details**
+*
+* This function determines whether a given value has a function under the Hash
+* symbol, indicating that it can provide its own hash value implementation.
+* Data that merely carries the key, such as parsed JSON, is hashed as data.
+*
+* **Example** (Checking for Hash support)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* class MyHashable implements Hash.Hash {
+*   [Hash.symbol]() {
+*     return 42
+*   }
+* }
+*
+* Hash.isHash(new MyHashable()) // => true
+* Hash.isHash({}) // => false
+* Hash.isHash("string") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
+var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
+/**
+* Computes a hash value for a number.
+*
+* **When to use**
+*
+* Use to hash a JavaScript number with Effect's numeric hash semantics.
+*
+* **Details**
+*
+* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
+* with a canonical representation for `NaN`.
+*
+* **Example** (Hashing numbers)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Number.isInteger(Hash.number(42)) // => true
+* Number.isInteger(Hash.number(3.14)) // => true
+* Hash.number(NaN) === Hash.number(NaN) // => true
+* Hash.number(Infinity) === Hash.number(Infinity) // => true
+* Hash.number(100) === Hash.number(100) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var number$1 = (n) => {
+	const h = n | 0;
+	if (h === n) return optimize(h);
+	float64.setFloat64(0, n !== n ? NaN : n);
+	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
+};
+/**
+* Computes a hash value for a string using the djb2 algorithm.
+*
+* **When to use**
+*
+* Use when you need a string field to contribute to a custom structural hash
+* implementation.
+*
+* **Details**
+*
+* This function implements a variation of the djb2 hash algorithm, which is
+* known for its good distribution properties and speed. It processes each
+* character of the string to produce a consistent hash value.
+*
+* **Example** (Hashing strings)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.string("hello") // => 181380007
+* Hash.string("world") // => 164394279
+* Hash.string("") // => 5381
+* Hash.string("test") === Hash.string("test") // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var string$1 = (str) => {
+	let h = 5381, i = str.length;
+	while (i) h = h * 33 ^ str.charCodeAt(--i);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an object using only the specified keys.
+*
+* **When to use**
+*
+* Use to hash an object by a selected set of property keys.
+*
+* **Details**
+*
+* This function allows you to hash an object by considering only specific keys,
+* which is useful when you want to create a hash based on a subset of an object's
+* properties.
+*
+* **Example** (Hashing selected object keys)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const person = { name: "John", age: 30, city: "New York" }
+*
+* const hash1 = Hash.structureKeys(person, ["name", "age"])
+* const hash2 = Hash.structureKeys(person, ["name", "city"])
+*
+* hash1 // => -731887653
+* hash2 // => 148523102
+*
+* const person2 = { name: "John", age: 30, city: "Boston" }
+* const hash3 = Hash.structureKeys(person2, ["name", "age"])
+* hash1 === hash3 // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
+/**
+* Computes a structural hash for an object using Effect's object key collection.
+*
+* **When to use**
+*
+* Use to hash an object from all structural keys collected by Effect.
+*
+* **Details**
+*
+* The hash is based on the object's structural keys and their values, including
+* symbol keys and relevant prototype keys for non-plain objects.
+*
+* **Example** (Hashing object structures)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { name: "John", age: 30 }
+* const obj2 = { name: "Jane", age: 25 }
+* const obj3 = { name: "John", age: 30 }
+*
+* Hash.structure(obj1) // => -731887653
+* Hash.structure(obj2) // => -222100417
+* Hash.structure(obj3) // => -731887653
+* Hash.structure(obj1) === Hash.structure(obj3) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structure = (o) => structureKeys(o, getAllObjectKeys(o));
+var hashUnordered = (seed, iter, f) => {
+	let h = seed;
+	for (const element of iter) h ^= f(element);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an iterable by hashing all of its elements.
+*
+* **When to use**
+*
+* Use to hash the values yielded by an iterable with Effect hash semantics.
+*
+* **Details**
+*
+* Folds element hashes with {@link combine}, so order and length affect the
+* result.
+*
+* **Gotchas**
+*
+* A hash is not an equality proof. Distinct inputs can still share a hash.
+*
+* **Example** (Hashing arrays)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const arr1 = [1, 2, 3]
+* const arr2 = [1, 2, 3]
+* const arr3 = [3, 2, 1]
+*
+* Hash.array(arr1) === Hash.array(arr2) // => true
+* Hash.array(arr1) === Hash.array(arr3) // => false
+* ```
+*
+* @see {@link hash} for the general-purpose hash dispatcher
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var array = (arr) => {
+	let h = 6151;
+	for (const element of arr) h = combine$1(h, hash(element));
+	return optimize(h);
+};
+var hashIndexed = (arr) => {
+	let h = 6151;
+	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
+	return optimize(h);
+};
+var mapSeed = /*#__PURE__*/ string$1("Map");
+var setSeed = /*#__PURE__*/ string$1("Set");
+var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
+var hashSetElement = (element) => combine$1(setSeed, hash(element));
+var randomHashCache = /*#__PURE__*/ new WeakMap();
+var visitedObjects = /*#__PURE__*/ new WeakSet();
+// node_modules/effect/dist/Equal.js
+/**
+* Defines the unique string identifier for the `Equal` interface.
+*
+* **When to use**
+*
+* Use when you implement custom equality and need the computed property key for
+* the equality method.
+*
+* **Details**
+*
+* This is a pure constant with no allocation or side effects.
+*
+* **Example** (Implementing Equal on a class)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class UserId implements Equal.Equal {
+*   constructor(readonly id: string) {}
+*
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof UserId && this.id === that.id
+*   }
+*
+*   [Hash.symbol](): number {
+*     return Hash.string(this.id)
+*   }
+* }
+*
+* Equal.equals(new UserId("1"), new UserId("1")) // => true
+* Equal.equals(new UserId("1"), new UserId("2")) // => false
+* ```
+*
+* @see {@link Equal} — the interface that uses this symbol
+* @see {@link isEqual} — type guard for `Equal` implementors
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol = "~effect/Equal";
+function equals$1() {
+	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
+	return compareBoth(arguments[0], arguments[1]);
+}
+function compareBoth(self, that) {
+	if (self == null || that == null) return self === that;
+	const selfType = typeof self;
+	if (selfType !== "object" && selfType !== "function") return self === that || self !== self && that !== that;
+	if (self === that) {
+		if (pathLeft.length > 0 && !hashCache.has(self)) hash(self);
+		return true;
+	}
+	if (selfType !== typeof that || byReferenceInstances.has(self) || byReferenceInstances.has(that)) return false;
+	return compareObjects(self, that);
+}
+function compareObjects(self, that) {
+	const depth = pathLeft.length;
+	const prev = seen.get(self);
+	if (prev === that) return true;
+	let known;
+	if (!depth || prev !== void 0) {
+		known = results.get(self);
+		const cached = known?.get(that);
+		if (cached !== void 0) return cached;
+	}
+	let revisited = false;
+	for (let i = depth; i-- > 0;) {
+		const sameLeft = pathLeft[i] === self;
+		if (sameLeft || pathRight[i] === that) {
+			addBackEdge();
+			if (sameLeft && pathRight[i] === that) return true;
+			revisited = true;
+		}
+	}
+	if (revisited && hash(self) !== hash(that)) return false;
+	const seenBack = backEdges;
+	pathLeft.push(self);
+	pathRight.push(that);
+	let result;
+	try {
+		result = compareStructure(self, that);
+	} finally {
+		pathLeft.pop();
+		pathRight.pop();
+		if (!depth) seen.clear();
+	}
+	if (seenBack !== backEdges) return result && hash(self) === hash(that);
+	if (depth && prev === void 0) {
+		if (result) seen.set(self, that);
+	} else {
+		if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
+		known.set(that, result);
+	}
+	return result;
+}
+var pathLeft = [];
+var pathRight = [];
+var seen = /*#__PURE__*/ new Map();
+var results = /*#__PURE__*/ new WeakMap();
+function compareStructure(self, that) {
+	const selfHash = hashCache.get(self);
+	if (selfHash !== void 0 && selfHash !== (hashCache.get(that) ?? selfHash)) return false;
+	const kind = objectKind(self);
+	if (kind === 1 || kind === 2) {
+		if (objectKind(that) !== kind) return false;
+		if (kind === 2) return self.toString() === that.toString();
+		if (hash(self) !== hash(that)) return false;
+		const a = self.getTime();
+		const b = that.getTime();
+		return a === b || a !== a && b !== b;
+	}
+	const bothEquals = isEqual(self);
+	if (bothEquals !== isEqual(that) || typeof self === "function" && !bothEquals) return false;
+	if ((bothEquals || isHash(self) || isHash(that)) && hash(self) !== hash(that)) return false;
+	if (bothEquals) return self[symbol](that);
+	if (kind !== objectKind(that)) return false;
+	if (kind >= 7) {
+		const selfBytes = toBytes(self, kind);
+		const thatBytes = toBytes(that, kind);
+		return selfBytes !== void 0 && thatBytes !== void 0 && compareTypedArrays(selfBytes, thatBytes);
+	} else if (kind === 5) return compareArrays(self, that);
+	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
+	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
+	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
+	return compareRecords(self, that);
+}
+function compareArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (!compareBoth(self[i], that[i])) return false;
+	return true;
+}
+function compareTypedArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (self[i] !== that[i]) return false;
+	return true;
+}
+function compareRecords(self, that) {
+	const selfKeys = getAllObjectKeys(self);
+	const thatKeys = getAllObjectKeys(that);
+	const thatIsSet = thatKeys instanceof Set;
+	if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) return false;
+	for (const key of selfKeys) if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) return false;
+	return true;
+}
+function compareHashed(self, that, hashOf, equivalent) {
+	const groups = /* @__PURE__ */ new Map();
+	let remaining = 0;
+	for (const item of that) {
+		const h = hashOf(item);
+		const group = groups.get(h);
+		if (group) group.push(item);
+		else groups.set(h, [item]);
+		remaining++;
+	}
+	outer: for (const item of self) {
+		const group = groups.get(hashOf(item));
+		if (group) {
+			for (let i = 0; i < group.length; i++) if (equivalent(item, group[i])) {
+				group[i] = group[group.length - 1];
+				group.pop();
+				remaining--;
+				continue outer;
+			}
+		}
+		return false;
+	}
+	return remaining === 0;
+}
+var entryHash = (entry) => hash(entry[0]);
+var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
+/**
+* Checks whether a value implements the {@link Equal} interface.
+*
+* **When to use**
+*
+* Use when you need generic utility code to distinguish `Equal` implementors
+* from plain values before calling `[Equal.symbol]` directly.
+*
+* **Details**
+*
+* - Pure function, no side effects.
+* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
+*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
+* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
+*
+* **Example** (Checking Equal values)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class Token implements Equal.Equal {
+*   constructor(readonly value: string) {}
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof Token && this.value === that.value
+*   }
+*   [Hash.symbol](): number {
+*     return Hash.string(this.value)
+*   }
+* }
+*
+* Equal.isEqual(new Token("abc")) // => true
+* Equal.isEqual({ x: 1 }) // => false
+* Equal.isEqual(42) // => false
+* ```
+*
+* @see {@link Equal} — the interface being checked
+* @see {@link symbol} — the property key that signals `Equal` support
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
+// node_modules/effect/dist/internal/record.js
+/**
+* Lists own enumerable string and symbol keys without reading property values.
+* Use this when discovering struct fields; explicitly selected fields are read
+* independently of their enumerability.
+*
+* @internal
+*/
+function ownEnumerableKeys(self) {
+	const keys = Object.keys(self);
+	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
+	return keys;
+}
+/** @internal */
+function assignProperty(self, key, value) {
+	if (key === "__proto__") Object.defineProperty(self, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true
+	});
+	else self[key] = value;
+}
+/** @internal */
+function assignProperties(self, source) {
+	if (!Object.hasOwn(source, "__proto__")) {
+		Object.assign(self, source);
+		return;
+	}
+	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
+}
 // node_modules/effect/dist/Predicate.js
 /**
 * Defines runtime checks for values.
@@ -18516,7 +19209,7 @@ function isObjectKeyword(input) {
 * @category guards
 * @since 2.0.0
 */
-var hasProperty = /*#__PURE__*/ dual(2, (self, property) => isObjectKeyword(self) && property in self);
+var hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
 /**
 * Checks whether a value has a `_tag` property equal to the given tag.
 *
@@ -18575,633 +19268,6 @@ var isTagged = /*#__PURE__*/ dual(2, (self, tag) => hasProperty(self, "_tag") &&
 function isIterable(input) {
 	return hasProperty(input, Symbol.iterator) || isString$1(input);
 }
-// node_modules/effect/dist/Hash.js
-/**
-* Computes Effect hash values and defines the interface for objects that want
-* to provide their own hash implementation. Hashes are small numeric
-* fingerprints used by Effect data structures to bucket values quickly; they
-* are not cryptographic digests and they are not proof that two values are
-* equal. The module also includes helpers for primitive, structure, array, and
-* reference-based hashes, plus functions for combining and optimizing numeric
-* hash values.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the unique identifier used to identify objects that implement the Hash interface.
-*
-* **When to use**
-*
-* Use as the computed property key for the method that supplies a custom hash
-* value on a `Hash` implementor.
-*
-* @see {@link Hash} for the interface implemented with this symbol
-* @see {@link isHash} for checking whether a value implements `Hash`
-* @see {@link hash} for computing hash values
-*
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
-var symbol$1 = "~effect/Hash";
-/**
-* Computes a hash value for any given value.
-*
-* **When to use**
-*
-* Use to compute an Effect hash for primitives, collections, and hashable
-* objects.
-*
-* **Details**
-*
-* This function can hash primitives (numbers, strings, booleans, etc.) as well as
-* objects, arrays, and other complex data structures. It automatically handles
-* different types and provides a consistent hash value for equivalent inputs.
-*
-* **Gotchas**
-*
-* Objects being hashed must be treated as immutable after their first hash
-* computation. Hash results are cached, so mutating an object after hashing will
-* lead to stale cached values and broken hash-based operations. For mutable
-* objects, implement a custom `Hash` interface that hashes the object reference
-* rather than its content.
-*
-* **Example** (Hashing different values)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.hash(42) === Hash.hash(42) // => true
-* Hash.hash("hello") === Hash.hash("hello") // => true
-* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var hash = (self) => {
-	switch (typeof self) {
-		case "number": return number$1(self);
-		case "bigint": return string$1(self.toString(10));
-		case "string": return string$1(self);
-		case "function":
-		case "object": if (self === null) break;
-		else if (self instanceof Date) {
-			if (Number.isNaN(self.getTime())) return string$1("Invalid Date");
-			return string$1(self.toISOString());
-		} else if (self instanceof RegExp) return string$1(self.toString());
-		else {
-			if (byReferenceInstances.has(self)) return random(self);
-			const cached = hashCache.get(self);
-			if (cached !== void 0) return cached;
-			if (visitedObjects.has(self)) {
-				addBackEdge();
-				return string$1("[Circular]");
-			}
-			visitedObjects.add(self);
-			const seen = backEdges;
-			let h;
-			try {
-				if (isHash(self)) h = self[symbol$1]();
-				else if (typeof self === "function") h = random(self);
-				else if (isArrayBufferLike(self)) {
-					const bytes = bufferBytes(self);
-					h = bytes === void 0 ? random(self) : array(bytes);
-				} else if (self instanceof DataView) h = array(viewBytes(self));
-				else if (Array.isArray(self) || ArrayBuffer.isView(self)) h = array(self);
-				else if (self instanceof Map) h = hashMap(self);
-				else if (self instanceof Set) h = hashSet(self);
-				else h = structure(self);
-			} finally {
-				visitedObjects.delete(self);
-			}
-			if (seen === backEdges) hashCache.set(self, h);
-			return h;
-		}
-	}
-	return optimize(mix(string$1(String(self))));
-};
-/**
-* Generates a random hash value for an object and caches it.
-*
-* **When to use**
-*
-* Use to hash an object by reference identity instead of structural content.
-*
-* **Details**
-*
-* This function creates a random hash value for objects that don't have their own
-* hash implementation. The hash value is cached using a WeakMap, so the same object
-* will always return the same hash value during its lifetime.
-*
-* **Example** (Hashing objects by reference)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { a: 1 }
-* const obj2 = { a: 1 }
-*
-* Hash.random(obj1) === Hash.random(obj1) // => true
-*
-* typeof Hash.random(obj2) // => "number"
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var random = (self) => {
-	if (!randomHashCache.has(self)) randomHashCache.set(self, optimize(Math.random() * 4294967296 | 0));
-	return randomHashCache.get(self);
-};
-var mix = (h) => {
-	h ^= h >>> 16;
-	h = Math.imul(h, 2246822507);
-	h ^= h >>> 13;
-	h = Math.imul(h, 3266489909);
-	return h ^ h >>> 16;
-};
-/**
-* Combines two hash values into a single hash value.
-*
-* **When to use**
-*
-* Use to build a hash for a composite value by folding together hash values for
-* its parts.
-*
-* **Details**
-*
-* Supports direct and pipeable usage. Argument order affects the result.
-*
-* **Example** (Combining hash values)
-*
-* ```ts import.meta.vitest
-* import { Hash, pipe } from "effect"
-*
-* const hash1 = Hash.hash("hello")
-* const hash2 = Hash.hash("world")
-*
-* const combined = Hash.combine(hash2)(hash1)
-* combined === pipe(hash1, Hash.combine(hash2)) // => true
-* ```
-*
-* @see {@link hash} for computing hash values from arbitrary inputs
-* @see {@link structureKeys} for hashing selected object fields without manual combination
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var combine = /*#__PURE__*/ dual(2, (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507)));
-/**
-* Applies bit manipulation techniques to optimize a hash value.
-*
-* **When to use**
-*
-* Use to improve the bit distribution of a raw numeric hash value.
-*
-* **Details**
-*
-* This function takes a hash value and applies bitwise operations to improve
-* the distribution of hash values, reducing the likelihood of collisions.
-*
-* **Example** (Optimizing a hash value)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.optimize(1234567890) // => 160826066
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
-/**
-* Checks whether a value implements the Hash interface.
-*
-* **When to use**
-*
-* Use to detect whether an unknown value provides a custom hash implementation.
-*
-* **Details**
-*
-* This function determines whether a given value has a function under the Hash
-* symbol, indicating that it can provide its own hash value implementation.
-* Data that merely carries the key, such as parsed JSON, is hashed as data.
-*
-* **Example** (Checking for Hash support)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* class MyHashable implements Hash.Hash {
-*   [Hash.symbol]() {
-*     return 42
-*   }
-* }
-*
-* Hash.isHash(new MyHashable()) // => true
-* Hash.isHash({}) // => false
-* Hash.isHash("string") // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
-var isHash = (u) => hasProperty(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
-var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
-/**
-* Computes a hash value for a number.
-*
-* **When to use**
-*
-* Use to hash a JavaScript number with Effect's numeric hash semantics.
-*
-* **Details**
-*
-* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
-* with a canonical representation for `NaN`.
-*
-* **Example** (Hashing numbers)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Number.isInteger(Hash.number(42)) // => true
-* Number.isInteger(Hash.number(3.14)) // => true
-* Hash.number(NaN) === Hash.number(NaN) // => true
-* Hash.number(Infinity) === Hash.number(Infinity) // => true
-* Hash.number(100) === Hash.number(100) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var number$1 = (n) => {
-	const h = n | 0;
-	if (h === n) return optimize(h);
-	float64.setFloat64(0, n !== n ? NaN : n);
-	return optimize(combine(float64.getInt32(0), float64.getInt32(4)));
-};
-/**
-* Computes a hash value for a string using the djb2 algorithm.
-*
-* **When to use**
-*
-* Use when you need a string field to contribute to a custom structural hash
-* implementation.
-*
-* **Details**
-*
-* This function implements a variation of the djb2 hash algorithm, which is
-* known for its good distribution properties and speed. It processes each
-* character of the string to produce a consistent hash value.
-*
-* **Example** (Hashing strings)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.string("hello") // => 181380007
-* Hash.string("world") // => 164394279
-* Hash.string("") // => 5381
-* Hash.string("test") === Hash.string("test") // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var string$1 = (str) => {
-	let h = 5381, i = str.length;
-	while (i) h = h * 33 ^ str.charCodeAt(--i);
-	return optimize(h);
-};
-/**
-* Computes a hash value for an object using only the specified keys.
-*
-* **When to use**
-*
-* Use to hash an object by a selected set of property keys.
-*
-* **Details**
-*
-* This function allows you to hash an object by considering only specific keys,
-* which is useful when you want to create a hash based on a subset of an object's
-* properties.
-*
-* **Example** (Hashing selected object keys)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const person = { name: "John", age: 30, city: "New York" }
-*
-* const hash1 = Hash.structureKeys(person, ["name", "age"])
-* const hash2 = Hash.structureKeys(person, ["name", "city"])
-*
-* hash1 // => -731887653
-* hash2 // => 148523102
-*
-* const person2 = { name: "John", age: 30, city: "Boston" }
-* const hash3 = Hash.structureKeys(person2, ["name", "age"])
-* hash1 === hash3 // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var structureKeys = (o, keys) => {
-	let h = 12289;
-	for (const key of keys) h ^= combine(hash(key), hash(o[key]));
-	return optimize(h);
-};
-/**
-* Computes a structural hash for an object using Effect's object key collection.
-*
-* **When to use**
-*
-* Use to hash an object from all structural keys collected by Effect.
-*
-* **Details**
-*
-* The hash is based on the object's structural keys and their values, including
-* symbol keys and relevant prototype keys for non-plain objects.
-*
-* **Example** (Hashing object structures)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { name: "John", age: 30 }
-* const obj2 = { name: "Jane", age: 25 }
-* const obj3 = { name: "John", age: 30 }
-*
-* Hash.structure(obj1) // => -731887653
-* Hash.structure(obj2) // => -222100417
-* Hash.structure(obj3) // => -731887653
-* Hash.structure(obj1) === Hash.structure(obj3) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var structure = (o) => structureKeys(o, getAllObjectKeys(o));
-var unordered = (seed, f) => (iter) => {
-	let h = seed;
-	for (const element of iter) h ^= f(element);
-	return optimize(h);
-};
-/**
-* Computes a hash value for an iterable by hashing all of its elements.
-*
-* **When to use**
-*
-* Use to hash the values yielded by an iterable with Effect hash semantics.
-*
-* **Details**
-*
-* Folds element hashes with {@link combine}, so order and length affect the
-* result.
-*
-* **Gotchas**
-*
-* A hash is not an equality proof. Distinct inputs can still share a hash.
-*
-* **Example** (Hashing arrays)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const arr1 = [1, 2, 3]
-* const arr2 = [1, 2, 3]
-* const arr3 = [3, 2, 1]
-*
-* Hash.array(arr1) === Hash.array(arr2) // => true
-* Hash.array(arr1) === Hash.array(arr3) // => false
-* ```
-*
-* @see {@link hash} for the general-purpose hash dispatcher
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var array = (arr) => {
-	let h = 6151;
-	for (const element of arr) h = combine(h, hash(element));
-	return optimize(h);
-};
-var hashMap = /*#__PURE__*/ unordered(/*#__PURE__*/ string$1("Map"), ([k, v]) => combine(hash(k), hash(v)));
-var setSeed = /*#__PURE__*/ string$1("Set");
-var hashSet = /*#__PURE__*/ unordered(setSeed, (element) => combine(setSeed, hash(element)));
-var randomHashCache = /*#__PURE__*/ new WeakMap();
-var hashCache = /*#__PURE__*/ new WeakMap();
-var visitedObjects = /*#__PURE__*/ new WeakSet();
-// node_modules/effect/dist/Equal.js
-/**
-* Defines the unique string identifier for the `Equal` interface.
-*
-* **When to use**
-*
-* Use when you implement custom equality and need the computed property key for
-* the equality method.
-*
-* **Details**
-*
-* This is a pure constant with no allocation or side effects.
-*
-* **Example** (Implementing Equal on a class)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class UserId implements Equal.Equal {
-*   constructor(readonly id: string) {}
-*
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof UserId && this.id === that.id
-*   }
-*
-*   [Hash.symbol](): number {
-*     return Hash.string(this.id)
-*   }
-* }
-*
-* Equal.equals(new UserId("1"), new UserId("1")) // => true
-* Equal.equals(new UserId("1"), new UserId("2")) // => false
-* ```
-*
-* @see {@link Equal} — the interface that uses this symbol
-* @see {@link isEqual} — type guard for `Equal` implementors
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
-var symbol = "~effect/Equal";
-function equals$1() {
-	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
-	return compareBoth(arguments[0], arguments[1]);
-}
-function compareBoth(self, that) {
-	if (self === that) return true;
-	if (self == null || that == null) return false;
-	const selfType = typeof self;
-	if (selfType !== typeof that) return false;
-	if (selfType === "number" && self !== self && that !== that) return true;
-	if (selfType !== "object" && selfType !== "function") return false;
-	if (byReferenceInstances.has(self) || byReferenceInstances.has(that)) return false;
-	return compareObjects(self, that);
-}
-function compareObjects(self, that) {
-	const depth = pathLeft.length;
-	for (let i = depth; i-- > 0;) if (pathLeft[i] === self && pathRight[i] === that) return true;
-	if (depth) return compareOnPath(self, that);
-	let known = results.get(self);
-	if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
-	let result = known.get(that);
-	if (result === void 0) known.set(that, result = compareOnPath(self, that));
-	return result;
-}
-function compareOnPath(self, that) {
-	pathLeft.push(self);
-	pathRight.push(that);
-	try {
-		return compareStructure(self, that);
-	} finally {
-		pathLeft.pop();
-		pathRight.pop();
-	}
-}
-var pathLeft = [];
-var pathRight = [];
-var results = /*#__PURE__*/ new WeakMap();
-function compareStructure(self, that) {
-	if (hash(self) !== hash(that)) return false;
-	else if (self instanceof Date) {
-		if (!(that instanceof Date)) return false;
-		const selfTime = self.getTime();
-		const thatTime = that.getTime();
-		return selfTime === thatTime || Number.isNaN(selfTime) && Number.isNaN(thatTime);
-	} else if (self instanceof RegExp) return that instanceof RegExp && self.toString() === that.toString();
-	const bothEquals = isEqual(self);
-	if (bothEquals !== isEqual(that) || typeof self === "function" && !bothEquals) return false;
-	else if (bothEquals) return self[symbol](that);
-	else if (Array.isArray(self)) {
-		if (!Array.isArray(that) || self.length !== that.length) return false;
-		return compareArrays(self, that);
-	} else if (isArrayBufferLike(self)) {
-		if (!isArrayBufferLike(that) || self instanceof ArrayBuffer !== that instanceof ArrayBuffer) return false;
-		const selfBytes = bufferBytes(self);
-		const thatBytes = bufferBytes(that);
-		return selfBytes !== void 0 && thatBytes !== void 0 && compareTypedArrays(selfBytes, thatBytes);
-	} else if (ArrayBuffer.isView(self)) {
-		const selfIsDataView = self instanceof DataView;
-		if (!ArrayBuffer.isView(that) || self.byteLength !== that.byteLength || selfIsDataView !== that instanceof DataView) return false;
-		if (selfIsDataView) return compareTypedArrays(viewBytes(self), viewBytes(that));
-		return compareTypedArrays(self, that);
-	} else if (self instanceof Map) {
-		if (!(that instanceof Map) || self.size !== that.size) return false;
-		return compareHashed(self, that, entryHash, equalEntries);
-	} else if (self instanceof Set) {
-		if (!(that instanceof Set) || self.size !== that.size) return false;
-		return compareHashed(self, that, hash, compareBoth);
-	}
-	return compareRecords(self, that);
-}
-function compareArrays(self, that) {
-	for (let i = 0; i < self.length; i++) if (!compareBoth(self[i], that[i])) return false;
-	return true;
-}
-function compareTypedArrays(self, that) {
-	if (self.length !== that.length) return false;
-	for (let i = 0; i < self.length; i++) if (self[i] !== that[i]) return false;
-	return true;
-}
-function compareRecords(self, that) {
-	const selfKeys = getAllObjectKeys(self);
-	const thatKeys = getAllObjectKeys(that);
-	if (selfKeys.size !== thatKeys.size) return false;
-	for (const key of selfKeys) if (!thatKeys.has(key) || !compareBoth(self[key], that[key])) return false;
-	return true;
-}
-function compareHashed(self, that, hashOf, equivalent) {
-	const groups = /* @__PURE__ */ new Map();
-	let remaining = 0;
-	for (const item of that) {
-		const h = hashOf(item);
-		const group = groups.get(h);
-		if (group) group.push(item);
-		else groups.set(h, [item]);
-		remaining++;
-	}
-	outer: for (const item of self) {
-		const group = groups.get(hashOf(item));
-		if (group) {
-			for (let i = 0; i < group.length; i++) if (equivalent(item, group[i])) {
-				group[i] = group[group.length - 1];
-				group.pop();
-				remaining--;
-				continue outer;
-			}
-		}
-		return false;
-	}
-	return remaining === 0;
-}
-var entryHash = (entry) => hash(entry[0]);
-var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
-/**
-* Checks whether a value implements the {@link Equal} interface.
-*
-* **When to use**
-*
-* Use when you need generic utility code to distinguish `Equal` implementors
-* from plain values before calling `[Equal.symbol]` directly.
-*
-* **Details**
-*
-* - Pure function, no side effects.
-* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
-*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
-* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
-*
-* **Example** (Checking Equal values)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class Token implements Equal.Equal {
-*   constructor(readonly value: string) {}
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof Token && this.value === that.value
-*   }
-*   [Hash.symbol](): number {
-*     return Hash.string(this.value)
-*   }
-* }
-*
-* Equal.isEqual(new Token("abc")) // => true
-* Equal.isEqual({ x: 1 }) // => false
-* Equal.isEqual(42) // => false
-* ```
-*
-* @see {@link Equal} — the interface being checked
-* @see {@link symbol} — the property key that signals `Equal` support
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
-var isEqual = (u) => hasProperty(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
 // node_modules/effect/dist/Redactable.js
 /**
 * Defines the symbol used to identify objects that implement the {@link Redactable}
@@ -19361,6 +19427,8 @@ var emptyContext$1 = {
 * - Iterables (`Set`, `Map`, etc.): formatted as
 *   `ClassName([...elements])`.
 * - Class instances: wrapped as `ClassName({...})`.
+* - When listing object properties, includes own string and symbol keys,
+*   including non-enumerable ones. Inherited properties are not listed.
 * - `Redactable` values are automatically redacted.
 * - Arrays/objects with 0–1 entries are inline; larger ones are
 *   pretty-printed when `space` is set.
@@ -19436,7 +19504,7 @@ function format$1(input, options) {
 			if (symbolRedactable in v) output = recur(getRedacted(v), d);
 			else if (Array.isArray(v)) output = !gap || v.length <= 1 ? `[${v.map((x) => recur(x, d)).join(",")}]` : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`;
 			else if (v instanceof Date) output = formatDate(v);
-			else if (!options?.ignoreToString && hasProperty(v, "toString") && typeof v["toString"] === "function" && v["toString"] !== Object.prototype.toString && v["toString"] !== Array.prototype.toString) {
+			else if (!options?.ignoreToString && hasProperty$1(v, "toString") && typeof v["toString"] === "function" && v["toString"] !== Object.prototype.toString && v["toString"] !== Array.prototype.toString) {
 				const s = safeToString(v);
 				output = v instanceof Error && v.cause !== void 0 ? `${s} (cause: ${recur(v.cause, d)})` : s;
 			} else if (Symbol.iterator in v) output = `${v.constructor.name}(${recur(Array.from(v), d)})`;
@@ -19564,10 +19632,10 @@ function formatJson(input, options) {
 	const sources = /* @__PURE__ */ new WeakMap();
 	return JSON.stringify(input, function(key, value) {
 		const original = Object.getOwnPropertyDescriptor(sources.get(this) ?? this, key)?.value;
-		const redacted = hasProperty(original, symbolRedactable) ? redact$2(original) : redact$2(value);
+		const redacted = hasProperty$1(original, symbolRedactable) ? redact$2(original) : redact$2(value);
 		if (typeof redacted === "bigint") return format$1(redacted);
 		if (typeof redacted !== "object" || redacted === null) return redacted;
-		const current = redacted instanceof Error && !hasProperty(redacted, "toJSON") ? {
+		const current = redacted instanceof Error && !hasProperty$1(redacted, "toJSON") ? {
 			...redacted,
 			name: redacted.name,
 			message: redacted.message
@@ -19876,25 +19944,6 @@ var pickInternalCall = () => {
 };
 /** @internal */
 var internalCall = /*#__PURE__*/ pickInternalCall();
-// node_modules/effect/dist/internal/record.js
-/** @internal */
-function assignProperty(self, key, value) {
-	if (key === "__proto__") Object.defineProperty(self, key, {
-		value,
-		writable: true,
-		enumerable: true,
-		configurable: true
-	});
-	else self[key] = value;
-}
-/** @internal */
-function assignProperties(self, source) {
-	if (!Object.hasOwn(source, "__proto__")) {
-		Object.assign(self, source);
-		return;
-	}
-	for (const key of Reflect.ownKeys(source)) if (Object.prototype.propertyIsEnumerable.call(source, key)) assignProperty(self, key, source[key]);
-}
 // node_modules/effect/dist/internal/core.js
 /** @internal */
 var EffectTypeId = `~effect/Effect`;
@@ -19943,25 +19992,18 @@ var EffectProto = {
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
-	},
-	toJSON() {
-		return {
-			_id: "Effect",
-			op: this[identifier],
-			..."~effect/Effect/args" in this ? { args: this[args] } : void 0
-		};
 	}
 };
 /** @internal */
-var isEffect$1 = (u) => hasProperty(u, EffectTypeId);
+var isEffect$1 = (u) => hasProperty$1(u, EffectTypeId);
 /** @internal */
-var isExit = (u) => hasProperty(u, ExitTypeId);
+var isExit = (u) => hasProperty$1(u, ExitTypeId);
 /** @internal */
 var CauseTypeId = "~effect/Cause";
 /** @internal */
 var CauseReasonTypeId = "~effect/Cause/Reason";
 /** @internal */
-var isCause = (self) => hasProperty(self, CauseTypeId);
+var isCause = (self) => hasProperty$1(self, CauseTypeId);
 /** @internal */
 var CauseImpl = class {
 	constructor(failures) {
@@ -19991,38 +20033,33 @@ var CauseImpl = class {
 	}
 };
 var annotationsMap = /*#__PURE__*/ new WeakMap();
+var annotateReasonMap = (reason, annotations, options) => {
+	if (annotations.size === 0) return reason;
+	const overwrite = options?.overwrite === true;
+	const newAnnotations = new Map(reason.annotations);
+	for (const [key, value] of annotations) if (overwrite || !newAnnotations.has(key)) newAnnotations.set(key, value);
+	if (!overwrite && newAnnotations.size === reason.annotations.size) return reason;
+	const self = Object.assign(Object.create(Object.getPrototypeOf(reason)), reason);
+	self.annotations = newAnnotations;
+	return self;
+};
 /** @internal */
 var ReasonBase = class {
-	[CauseReasonTypeId];
-	annotations;
-	_tag;
 	constructor(_tag, annotations, originalError) {
-		this[CauseReasonTypeId] = CauseReasonTypeId;
-		this._tag = _tag;
 		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
 			const prevAnnotations = annotationsMap.get(originalError);
 			if (prevAnnotations) annotations = new Map([...prevAnnotations, ...annotations]);
 			annotationsMap.set(originalError, annotations);
 		}
+		this[CauseReasonTypeId] = CauseReasonTypeId;
 		this.annotations = annotations;
+		this._tag = _tag;
 	}
 	annotate(annotations, options) {
-		if (annotations.mapUnsafe.size === 0) return this;
-		const newAnnotations = new Map(this.annotations);
-		annotations.mapUnsafe.forEach((value, key) => {
-			if (options?.overwrite !== true && newAnnotations.has(key)) return;
-			newAnnotations.set(key, value);
-		});
-		if (options?.overwrite !== true && newAnnotations.size === this.annotations.size) return this;
-		const self = Object.assign(Object.create(Object.getPrototypeOf(this)), this);
-		self.annotations = newAnnotations;
-		return self;
+		return annotateReasonMap(this, annotations.mapUnsafe, options);
 	}
 	pipe() {
 		return pipeArguments(this, arguments);
-	}
-	toString() {
-		return format$1(this);
 	}
 	[NodeInspectSymbol]() {
 		return this.toString();
@@ -20049,7 +20086,8 @@ var Fail = class extends ReasonBase {
 		return isFailReason$1(that) && equals$1(this.error, that.error) && equals$1(this.annotations, that.annotations);
 	}
 	[symbol$1]() {
-		return combine(string$1(this._tag))(combine(hash(this.error))(hash(this.annotations)));
+		const error = hash(this.error);
+		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
 	}
 };
 /** @internal */
@@ -20109,16 +20147,29 @@ var Die = class extends ReasonBase {
 		return isDieReason$1(that) && equals$1(this.defect, that.defect) && equals$1(this.annotations, that.annotations);
 	}
 	[symbol$1]() {
-		return combine(string$1(this._tag))(combine(hash(this.defect))(hash(this.annotations)));
+		const defect = hash(this.defect);
+		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
 	}
 };
 /** @internal */
 var causeDie = (defect) => new CauseImpl([new Die(defect)]);
-/** @internal */
-var causeAnnotate = /*#__PURE__*/ dual((args) => isCause(args[0]), (self, annotations, options) => {
-	if (annotations.mapUnsafe.size === 0) return self;
-	return new CauseImpl(self.reasons.map((f) => f.annotate(annotations, options)));
-});
+/**
+* Context.ts imports this module, so it registers `makeUnsafe` here instead.
+*
+* @internal
+*/
+var contextMaker = {};
+/**
+* Data-first `causeAnnotate` taking a plain annotation map, so the fiber
+* runtime does not pull in `Function.dual` or wrap maps in a `Context`.
+* Only reasons with their own `annotate` method receive a `Context`.
+*
+* @internal
+*/
+var causeAnnotateMap = (self, annotations, options, context) => {
+	if (annotations.size === 0) return self;
+	return new CauseImpl(self.reasons.map((f) => f.annotate === ReasonBase.prototype.annotate ? annotateReasonMap(f, annotations, options) : f.annotate(context ?? contextMaker.makeUnsafe(annotations), options)));
+};
 /** @internal */
 var isFailReason$1 = (self) => self._tag === "Fail";
 /** @internal */
@@ -20131,6 +20182,13 @@ function defaultEvaluate(_fiber) {
 /** @internal */
 var makePrimitiveProto = (options) => ({
 	...EffectProto,
+	toJSON() {
+		return {
+			_id: "Effect",
+			op: this[identifier],
+			..."~effect/Effect/args" in this ? { args: this[args] } : void 0
+		};
+	},
 	[identifier]: options.op,
 	[evaluate]: options["~effect/Effect/evaluate"] ?? defaultEvaluate,
 	[contA]: options[contA],
@@ -20150,13 +20208,16 @@ var makePrimitive = (options) => {
 };
 /** @internal */
 var makeExit = (options) => {
+	const opHash = string$1(options.op);
 	const Proto = {
 		[ExitTypeId]: ExitTypeId,
 		_tag: options.op,
 		get [options.prop]() {
 			return this[args];
 		},
-		...makePrimitiveProto(options),
+		...EffectProto,
+		[identifier]: options.op,
+		[evaluate]: options[evaluate],
 		toString() {
 			return `${options.op}(${format$1(this[args])})`;
 		},
@@ -20171,7 +20232,7 @@ var makeExit = (options) => {
 			return isExit(that) && that._tag === this._tag && equals$1(this["~effect/Effect/args"], that["~effect/Effect/args"]);
 		},
 		[symbol$1]() {
-			return combine(string$1(options.op), hash(this[args]));
+			return combine$1(opHash, hash(this[args]));
 		}
 	};
 	const ExitPrimitive = function(value) {
@@ -20192,7 +20253,7 @@ var exitSucceed = /*#__PURE__*/ makeExit({
 	}
 });
 /** @internal */
-var StackTraceKey = { key: "effect/Cause/StackTrace" };
+var StackTraceKey = "effect/Cause/StackTrace";
 /** @internal */
 var InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
 /** @internal */
@@ -20203,7 +20264,7 @@ var exitFailCause = /*#__PURE__*/ makeExit({
 		let cause = this[args];
 		let annotated = false;
 		if (fiber.cache.stackFrame) {
-			cause = causeAnnotate(cause, { mapUnsafe: /* @__PURE__ */ new Map([[StackTraceKey.key, fiber.cache.stackFrame]]) });
+			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
 			annotated = true;
 		}
 		let cont = fiber.getCont(contE);
@@ -20278,7 +20339,7 @@ var TaggedError$2 = (tag) => {
 /** @internal */
 var DoneTypeId = "~effect/Cause/Done";
 /** @internal */
-var isDone = (u) => hasProperty(u, DoneTypeId);
+var isDone = (u) => hasProperty$1(u, DoneTypeId);
 // node_modules/effect/dist/Effectable.js
 /**
 * Create a low-level `Effect` prototype.
@@ -20304,6 +20365,48 @@ var Prototype = (options) => makePrimitiveProto({
 	op: options.label,
 	[evaluate]: options.evaluate
 });
+// node_modules/effect/dist/internal/fiberCachedKeys.js
+/**
+* Reading cached services by key lets bundlers drop unused service constructors.
+*/
+/** @internal */
+var SchedulerKey = "effect/Scheduler";
+/** @internal */
+var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
+/** @internal */
+var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
+/** @internal */
+var TracerKey = "effect/Tracer";
+/** @internal */
+var ParentSpanKey = "effect/Tracer/ParentSpan";
+/** @internal */
+var TracerEnabledKey = "effect/References/TracerEnabled";
+/** @internal */
+var CurrentStackFrameKey = "effect/References/CurrentStackFrame";
+/** @internal */
+var CurrentLogLevelKey = "effect/References/CurrentLogLevel";
+/** @internal */
+var MinimumLogLevelKey = "effect/References/MinimumLogLevel";
+/** @internal */
+var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
+/**
+* Pre-register runtime keys so cache invalidation survives tree-shaking of
+* their service constructors. `fiberCached: true` registers additional keys.
+*
+* @internal
+*/
+var fiberCachedKeys = /*#__PURE__*/ new Set([
+	SchedulerKey,
+	TracerKey,
+	TracerEnabledKey,
+	ParentSpanKey,
+	CurrentLogLevelKey,
+	MinimumLogLevelKey,
+	CurrentStackFrameKey,
+	FiberRuntimeMetricsKey,
+	MaxOpsBeforeYieldKey,
+	PreventSchedulerYieldKey
+]);
 // node_modules/effect/dist/Equivalence.js
 /**
 * Creates a custom equivalence relation with an optimized reference equality check.
@@ -20454,7 +20557,7 @@ var SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 		return {
 			_id: "Result",
 			_tag: this._tag,
-			value: toJson(this.success)
+			success: toJson(this.success)
 		};
 	}
 });
@@ -20579,7 +20682,7 @@ function make$10(compare) {
 * @category instances
 * @since 4.0.0
 */
-var String$4 = /*#__PURE__*/ make$10((self, that) => self < that ? -1 : 1);
+var String$5 = /*#__PURE__*/ make$10((self, that) => self < that ? -1 : 1);
 /**
 * Order instance for numbers that compares them numerically.
 *
@@ -21071,19 +21174,17 @@ var Service = function() {
 			self.defaultValue = options.defaultValue;
 		}
 		if (options?.make) self.make = options.make;
-		if (options?.fiberCached) cacheKeys.add(key);
+		if (options?.fiberCached) fiberCachedKeys.add(key);
 		return self;
 	};
 	return arguments.length > 0 ? init(arguments[0], arguments[1]) : init;
 };
-var ServiceProto = {
-	[ServiceTypeId]: ServiceTypeId,
-	.../*#__PURE__*/ Prototype({
-		label: "Service",
-		evaluate(fiber) {
-			return exitSucceed(get(fiber.context, this));
-		}
-	}),
+var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId }, /*#__PURE__*/ Prototype({
+	label: "Service",
+	evaluate(fiber) {
+		return exitSucceed(get(fiber.context, this));
+	}
+}), {
 	toJSON() {
 		return {
 			_id: "Service",
@@ -21102,13 +21203,20 @@ var ServiceProto = {
 	useSync(f) {
 		return withFiber((fiber) => exitSucceed(f(get(fiber.context, this))));
 	}
-};
-var cacheKeys = /*#__PURE__*/ new Set();
+});
 var ReferenceTypeId = "~effect/Context/Reference";
 var TypeId$16 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
-var makeImpl = (cacheRoot, base, overlay, depth, maxDepth) => {
+var makeFlat = (cacheRoot, base, maxDepth) => {
 	const self = Object.create(Proto$5);
+	self.cacheRoot = cacheRoot ?? self;
+	self.base = base;
+	self.depth = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+var makeOverlay = (cacheRoot, base, overlay, depth, maxDepth) => {
+	const self = Object.create(OverlayProto);
 	self.cacheRoot = cacheRoot ?? self;
 	self.base = base;
 	self.overlay = overlay;
@@ -21133,18 +21241,23 @@ var flatten = (self) => {
 var withFlat = (self, f) => {
 	const map = new Map(self.mapUnsafe);
 	f(map);
-	return makeImpl(void 0, map, void 0, 0, self.maxDepth);
+	return makeFlat(void 0, map, self.maxDepth);
 };
 var notFound = /*#__PURE__*/ Symbol();
 var lookup = (self, key) => {
 	const impl = self;
-	for (let overlay = impl.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
+	if (impl.overlay !== void 0) return overlayLookup(impl, key);
 	const value = impl.base.get(key);
-	if (value === void 0 && !impl.base.has(key)) return notFound;
-	if (impl.overlay && ++impl.baseHits >= impl.base.size && impl.baseHits >= FlattenAfterBaseHits) {
-		impl.base = flatten(impl);
-		impl.overlay = void 0;
-		impl.depth = 0;
+	return value === void 0 && !impl.base.has(key) ? notFound : value;
+};
+var overlayLookup = (self, key) => {
+	for (let overlay = self.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
+	const value = self.base.get(key);
+	if (value === void 0 && !self.base.has(key)) return notFound;
+	if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
+		self.base = self.mapUnsafe;
+		self.overlay = void 0;
+		self.depth = 0;
 	}
 	return value;
 };
@@ -21197,18 +21310,19 @@ var lookup = (self, key) => {
 */
 var makeUnsafe$4 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
-	return makeImpl(void 0, mapUnsafe, void 0, 0, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
+	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
 };
+contextMaker.makeUnsafe = (mapUnsafe) => makeFlat(void 0, mapUnsafe, 8);
 var Proto$5 = {
 	get mapUnsafe() {
-		return flatten(this);
+		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$16]: { _Services: (_) => _ },
+	[TypeId$16]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
-			services: Array.from(this.mapUnsafe).map(([key, value]) => ({
+			services: Array.from(this.mapUnsafe, ([key, value]) => ({
 				key,
 				value
 			}))
@@ -21226,6 +21340,13 @@ var Proto$5 = {
 		return number$1(this.mapUnsafe.size);
 	}
 };
+var OverlayProto = /*#__PURE__*/ Object.create(Proto$5, { mapUnsafe: {
+	get() {
+		return flatten(this);
+	},
+	enumerable: true,
+	configurable: true
+} });
 /** @internal */
 var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
 /**
@@ -21260,7 +21381,7 @@ var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
 * @category guards
 * @since 2.0.0
 */
-var isContext = (u) => hasProperty(u, TypeId$16);
+var isContext = (u) => hasProperty$1(u, TypeId$16);
 /**
 * Checks whether the provided argument is a `Reference`.
 *
@@ -21365,14 +21486,14 @@ var add = /*#__PURE__*/ dual(3, (self, key, service) => addUnsafe(self, key.key,
 */
 var addUnsafe = (self, key, service) => {
 	const impl = self;
-	const cacheRoot = cacheKeys.has(key) ? void 0 : impl.cacheRoot;
+	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
 	if (impl.depth >= impl.maxDepth) {
 		const map = new Map(impl._flat ?? impl.base);
 		if (!impl._flat) applyOverlays(map, impl.overlay);
 		map.set(key, service);
-		return makeImpl(cacheRoot, map, void 0, 0, impl.maxDepth);
+		return makeFlat(cacheRoot, map, impl.maxDepth);
 	}
-	return makeImpl(cacheRoot, impl.base, {
+	return makeOverlay(cacheRoot, impl.base, {
 		key,
 		value: service,
 		parent: impl.overlay
@@ -21447,6 +21568,15 @@ var defaultValueCacheKey = "~effect/Context/defaultValue";
 var getDefaultValue = (ref) => {
 	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
 	return ref[defaultValueCacheKey] = ref.defaultValue();
+};
+/**
+* Reads a reference, falling back to its cached default.
+*
+* @internal
+*/
+var getReferenceUnsafe = (self, ref) => {
+	const value = lookup(self, ref.key);
+	return value === notFound ? getDefaultValue(ref) : value;
 };
 var serviceNotFoundError = (service) => {
 	const error = /* @__PURE__ */ new Error(`Service not found${service.key ? `: ${String(service.key)}` : ""}`);
@@ -21915,30 +22045,6 @@ var Array$1 = globalThis.Array;
 * @since 2.0.0
 */
 var fromIterable$1 = (collection) => Array$1.isArray(collection) ? collection : Array$1.from(collection);
-/**
-* Adds a single element to the end of an iterable, returning a `NonEmptyArray`.
-*
-* **When to use**
-*
-* Use when you need to guarantee a non-empty result after adding a required
-* trailing value.
-*
-* **Example** (Appending an element)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.append([1, 2, 3], 4) // => [1, 2, 3, 4]
-* ```
-*
-* @see {@link prepend} — add to the front
-* @see {@link appendAll} — append multiple elements
-*
-* @stability stable
-* @category combining
-* @since 2.0.0
-*/
-var append = /*#__PURE__*/ dual(2, (self, last) => [...self, last]);
 Array$1.isArray;
 /**
 * Checks whether a mutable `Array` is non-empty, narrowing the type to
@@ -22528,39 +22634,14 @@ var Equivalence$3 = (self, that) => matchPair(self, that, {
 */
 var equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
 // node_modules/effect/dist/Scheduler.js
+var defaultScheduler;
 /**
-* Controls how runnable Effect fiber tasks are dispatched.
+* The scheduler of fibers whose context provides none. `Scheduler` resolves to
+* the same instance, so a fiber and `Context.get` agree on the scheduler in use.
 *
-* A scheduler decides how tasks are queued, when queued tasks run, and when a
-* fiber should pause so other work can continue. This module includes the
-* scheduler service reference, the default `MixedScheduler`, dispatcher types
-* for queued tasks, and references for tuning or disabling automatic scheduler
-* yields.
-*
-* @stability stable
-* @since 2.0.0
+* @internal
 */
-/**
-* Context reference for the scheduler used by the Effect runtime.
-*
-* **When to use**
-*
-* Use when you need to replace scheduling behavior globally in tests or runtime
-* setup, such as forcing deterministic task dispatch.
-*
-* **Details**
-*
-* The default value creates a `MixedScheduler`. Provide this service to
-* customize execution mode, task dispatching, or yield behavior.
-*
-* @stability stable
-* @category services
-* @since 2.0.0
-*/
-var Scheduler = /*#__PURE__*/ Reference("effect/Scheduler", {
-	fiberCached: true,
-	defaultValue: () => new MixedScheduler()
-});
+var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 var setMicrotask = (f) => {
 	let cancelled = false;
 	Promise.resolve().then(() => {
@@ -22713,57 +22794,6 @@ var MixedSchedulerDispatcher = class {
 	}
 };
 /**
-* Context reference that controls the maximum number of operations a fiber
-* can perform before yielding control back to the scheduler.
-*
-* **When to use**
-*
-* Use to tune scheduler fairness for CPU-bound fibers by changing the scheduler
-* operation budget that triggers a yield.
-*
-* **Details**
-*
-* The default value is `2048` operations, which balances performance and
-* fairness by helping prevent long-running fibers from monopolizing the
-* execution thread.
-*
-* @see {@link PreventSchedulerYield} for bypassing scheduler yield checks entirely rather than tuning the operation budget
-*
-* @stability stable
-* @category services
-* @since 4.0.0
-*/
-var MaxOpsBeforeYield = /*#__PURE__*/ Reference("effect/Scheduler/MaxOpsBeforeYield", {
-	fiberCached: true,
-	defaultValue: () => 2048
-});
-/**
-* Context reference that controls whether the runtime should bypass scheduler
-* yield checks. When set to `true`, the fiber run loop won't call
-* `Scheduler.shouldYield`.
-*
-* **When to use**
-*
-* Use to bypass scheduler yield checks for controlled runtime workloads where
-* cooperative yielding should be disabled.
-*
-* **Gotchas**
-*
-* Setting this reference to `true` can let long-running fibers monopolize the
-* JavaScript thread.
-*
-* @see {@link MaxOpsBeforeYield} for tuning yield frequency without disabling yield checks
-* @see {@link Scheduler} for providing custom scheduler yield behavior
-*
-* @stability stable
-* @category services
-* @since 4.0.0
-*/
-var PreventSchedulerYield = /*#__PURE__*/ Reference("effect/Scheduler/PreventSchedulerYield", {
-	fiberCached: true,
-	defaultValue: () => false
-});
-/**
 * Creates a tagged error class with a `_tag` discriminator.
 *
 * **When to use**
@@ -22810,68 +22840,9 @@ var PreventSchedulerYield = /*#__PURE__*/ Reference("effect/Scheduler/PreventSch
 * @since 2.0.0
 */
 var TaggedError$1 = TaggedError$2;
-// node_modules/effect/dist/Tracer.js
-/**
-* Defines the string key for the parent-span context service.
-*
-* **When to use**
-*
-* Use when you need the raw context key for parent span lookup in lower-level
-* tracing code.
-*
-* **Example** (Reading the parent span key)
-*
-* ```ts import.meta.vitest
-* import { Tracer } from "effect"
-*
-* // The key used to identify parent spans in the context
-* Tracer.ParentSpanKey // => "effect/Tracer/ParentSpan"
-* ```
-*
-* @stability stable
-* @category constants
-* @since 4.0.0
-*/
-var ParentSpanKey = "effect/Tracer/ParentSpan";
-/**
-* Defines the string key for the active tracer context reference.
-*
-* **When to use**
-*
-* Use when you need the raw context key for active tracer lookup in lower-level
-* tracing code.
-*
-* @stability stable
-* @category constants
-* @since 4.0.0
-*/
-var TracerKey = "effect/Tracer";
-// node_modules/effect/dist/internal/metric.js
-/** @internal */
-var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
 // node_modules/effect/dist/internal/references.js
 /** @internal */
-var CurrentStackFrame = /*#__PURE__*/ Reference("effect/References/CurrentStackFrame", {
-	fiberCached: true,
-	defaultValue: constUndefined
-});
-/** @internal */
-var TracerEnabled = /*#__PURE__*/ Reference("effect/References/TracerEnabled", {
-	fiberCached: true,
-	defaultValue: constTrue
-});
-/** @internal */
 var CurrentLogAnnotations = /*#__PURE__*/ Reference("effect/References/CurrentLogAnnotations", { defaultValue: () => ({}) });
-/** @internal */
-var CurrentLogLevel = /*#__PURE__*/ Reference("effect/References/CurrentLogLevel", {
-	fiberCached: true,
-	defaultValue: () => "Info"
-});
-/** @internal */
-var MinimumLogLevel = /*#__PURE__*/ Reference("effect/References/MinimumLogLevel", {
-	fiberCached: true,
-	defaultValue: () => "Info"
-});
 /** @internal */
 var UnhandledLogLevel = /*#__PURE__*/ Reference("effect/References/UnhandledLogLevel", { defaultValue: () => "Error" });
 /** @internal */
@@ -23026,7 +22997,7 @@ var cleanErrorStack = (stack, error, annotations) => {
 	return annotations ? addStackAnnotations(out.join("\n"), annotations) : out.join("\n");
 };
 var addStackAnnotations = (stack, annotations) => {
-	const frame = annotations?.get(StackTraceKey.key);
+	const frame = annotations?.get(StackTraceKey);
 	if (frame) stack = `${stack}\n${currentStackTrace(frame)}`;
 	return stack;
 };
@@ -23076,7 +23047,7 @@ var fiberVariance = {
 	_A: identity,
 	_E: identity
 };
-var fiberIdStore = { id: 0 };
+var nextFiberId = 0;
 var AsyncResource = /*#__PURE__*/ (() => {
 	try {
 		return globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncResource;
@@ -23091,7 +23062,7 @@ var getCurrentFiber = () => globalThis[currentFiberTypeId];
 var FiberImpl = class {
 	constructor(context, interruptible = true) {
 		this.setContext(context);
-		this.id = ++fiberIdStore.id;
+		this.id = ++nextFiberId;
 		this.currentOpCount = 0;
 		this.interruptible = interruptible;
 		this._stack = [];
@@ -23100,6 +23071,7 @@ var FiberImpl = class {
 		this._children = void 0;
 		this._interruptedCause = void 0;
 		this._yielded = void 0;
+		this._autoYielded = false;
 		this._running = false;
 		this._deferredInterrupt = false;
 		this._parent = void 0;
@@ -23113,15 +23085,14 @@ var FiberImpl = class {
 		return this._dispatcher ??= this.cache.scheduler.makeDispatcher();
 	}
 	getRef(ref) {
-		return get(this.context, ref);
+		return getReferenceUnsafe(this.context, ref);
 	}
 	addObserver(cb) {
 		if (this._exit) {
 			cb(this._exit);
 			return constVoid;
 		}
-		if (this._observers === void 0) this._observers = [cb];
-		else this._observers.push(cb);
+		(this._observers ??= []).push(cb);
 		return () => this.removeObserver(cb);
 	}
 	removeObserver(cb) {
@@ -23132,8 +23103,8 @@ var FiberImpl = class {
 	interruptUnsafe(fiberId, annotations) {
 		if (this._exit) return;
 		let cause = causeInterrupt(fiberId);
-		if (this.cache.stackFrame) cause = causeAnnotate(cause, make$9(StackTraceKey, this.cache.stackFrame));
-		if (annotations) cause = causeAnnotate(cause, annotations);
+		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, this.cache.stackFrame]]));
+		if (annotations) cause = causeAnnotateMap(cause, annotations.mapUnsafe);
 		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
 		if (this.interruptible) {
 			if (this._running) this._deferredInterrupt = true;
@@ -23163,8 +23134,11 @@ var FiberImpl = class {
 			this._asyncContext = captureAsyncContext();
 			return;
 		}
-		const interruptChildren = fiberMiddleware.interruptChildren && fiberMiddleware.interruptChildren(this);
-		if (interruptChildren !== void 0) return this.evaluate(flatMap$1(interruptChildren, () => exit));
+		const interruptChildren = fiberMiddleware.interruptChildren && fiberMiddleware.interruptChildren(this, exit);
+		if (interruptChildren !== void 0) {
+			this.interruptible = false;
+			return this.evaluate(interruptChildren);
+		}
 		this._exit = exit;
 		this.cache.runtimeMetrics?.recordFiberEnd(this.context, this._exit);
 		if (this._parent) {
@@ -23192,8 +23166,10 @@ var FiberImpl = class {
 		const prevRunning = this._running;
 		this._running = true;
 		let yielding = false;
+		let resuming = this._autoYielded;
+		this._autoYielded = false;
 		let current = effect;
-		this.currentOpCount = 0;
+		this.currentOpCount = resuming ? 1 : 0;
 		try {
 			while (true) try {
 				if (this._deferredInterrupt) {
@@ -23202,12 +23178,13 @@ var FiberImpl = class {
 				}
 				this.currentOpCount++;
 				const cache = this.cache;
-				if (!yielding && !cache.preventYield && cache.scheduler.shouldYield(this)) {
+				if (!resuming && !yielding && !cache.preventYield && cache.scheduler.shouldYield(this)) {
 					yielding = true;
-					const prev = current;
-					current = flatMap$1(yieldNow, () => prev);
+					current = this.yieldNow(current, 0, true);
+				} else {
+					resuming = false;
+					current = cache.tracerContext ? cache.tracerContext(current, this) : current[evaluate](this);
 				}
-				current = cache.tracerContext ? cache.tracerContext(current, this) : current[evaluate](this);
 				if (current === Yield) {
 					const yielded = this._yielded;
 					if ("~effect/Exit" in yielded) {
@@ -23222,7 +23199,7 @@ var FiberImpl = class {
 					return Yield;
 				}
 			} catch (error) {
-				if (!hasProperty(current, "~effect/Effect/evaluate")) return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				if (!hasProperty$1(current, "~effect/Effect/evaluate")) return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
 				current = exitDie(error);
 			}
 		} finally {
@@ -23258,6 +23235,17 @@ var FiberImpl = class {
 		this._yielded = value;
 		return Yield;
 	}
+	yieldNow(effect, priority = 0, automatic = false) {
+		let resumed = false;
+		this.currentDispatcher.scheduleTask(() => {
+			if (resumed) return;
+			this._autoYielded = automatic;
+			this.evaluate(effect);
+		}, priority);
+		return this.yieldWith(() => {
+			resumed = true;
+		});
+	}
 	children() {
 		return this._children ??= /* @__PURE__ */ new Set();
 	}
@@ -23279,19 +23267,20 @@ var FiberImpl = class {
 	}
 };
 var makeFiberContextCache = (context) => {
-	const currentTracer = getOrUndefinedUnsafe(context, TracerKey);
+	const get = (key) => getOrUndefinedUnsafe(context, key);
+	const currentTracer = get(TracerKey);
 	return {
-		scheduler: get(context, Scheduler),
+		scheduler: get("effect/Scheduler") ?? getDefaultScheduler(),
 		tracer: currentTracer,
-		tracerContext: currentTracer ? currentTracer["context"] : void 0,
-		tracerEnabled: get(context, TracerEnabled),
-		span: getOrUndefinedUnsafe(context, ParentSpanKey),
-		logLevel: get(context, CurrentLogLevel),
-		minimumLogLevel: get(context, MinimumLogLevel),
-		stackFrame: get(context, CurrentStackFrame),
-		runtimeMetrics: getOrUndefinedUnsafe(context, FiberRuntimeMetricsKey),
-		maxOpsBeforeYield: get(context, MaxOpsBeforeYield),
-		preventYield: get(context, PreventSchedulerYield)
+		tracerContext: currentTracer?.["context"],
+		tracerEnabled: get("effect/References/TracerEnabled") ?? true,
+		span: get(ParentSpanKey),
+		logLevel: get("effect/References/CurrentLogLevel") ?? "Info",
+		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
+		stackFrame: get(CurrentStackFrameKey),
+		runtimeMetrics: get(FiberRuntimeMetricsKey),
+		maxOpsBeforeYield: get("effect/Scheduler/MaxOpsBeforeYield") ?? 2048,
+		preventYield: get("effect/Scheduler/PreventSchedulerYield") ?? false
 	};
 };
 var deferredInterruptCont = {
@@ -23377,14 +23366,7 @@ var fromResult$1 = /*#__PURE__*/ match$2({
 var yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 	op: "Yield",
 	[evaluate](fiber) {
-		let resumed = false;
-		fiber.currentDispatcher.scheduleTask(() => {
-			if (resumed) return;
-			fiber.evaluate(exitVoid);
-		}, this["~effect/Effect/args"] ?? 0);
-		return fiber.yieldWith(() => {
-			resumed = true;
-		});
+		return fiber.yieldNow(exitVoid, this["~effect/Effect/args"] ?? 0);
 	}
 }))(0);
 /** @internal */
@@ -23676,7 +23658,7 @@ var exitAsVoidAll = (exits) => {
 	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
 };
 /** @internal */
-var updateContext = /*#__PURE__*/ dual(2, (self, f) => withFiber((fiber) => {
+var updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber((fiber) => {
 	const prevContext = fiber.context;
 	const nextContext = f(prevContext);
 	if (prevContext === nextContext) return self;
@@ -23691,14 +23673,14 @@ var contextWith = (f) => withFiber((fiber) => f(fiber.context));
 /** @internal */
 var provideContext = /*#__PURE__*/ dual(2, (self, context) => {
 	if (effectIsExit(self)) return self;
-	return updateContext(self, merge$1(context));
+	return updateContext$1(self, merge$1(context));
 });
 /** @internal */
 var provideService = function() {
 	if (arguments.length === 1) return dual(2, (self, impl) => provideServiceImpl(self, arguments[0], impl));
 	return dual(3, (self, service, impl) => provideServiceImpl(self, service, impl)).apply(this, arguments);
 };
-var provideServiceImpl = (self, service, implementation) => updateContext(self, add(service, implementation));
+var provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
 /** @internal */
 var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => new OnFailureImpl(self, f.length !== 1 ? (cause) => f(cause) : f));
 var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
@@ -23742,14 +23724,14 @@ var catchFilter = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, filte
 }));
 /** @internal */
 var catchTag$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, k, f, orElse) => {
-	return catchIf(self, Array.isArray(k) ? (e) => hasProperty(e, "_tag") && k.includes(e._tag) : isTagged(k), f, orElse);
+	return catchIf(self, Array.isArray(k) ? (e) => hasProperty$1(e, "_tag") && k.includes(e._tag) : isTagged(k), f, orElse);
 });
 /** @internal */
 var catchTags$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, cases, orElse) => {
 	let keys;
 	return catchFilter(self, (e) => {
 		keys ??= Object.keys(cases);
-		return hasProperty(e, "_tag") && isString$1(e["_tag"]) && keys.includes(e["_tag"]) ? succeed$5(e) : fail$4(e);
+		return hasProperty$1(e, "_tag") && isString$1(e["_tag"]) && keys.includes(e["_tag"]) ? succeed$5(e) : fail$4(e);
 	}, (e) => cases[e["_tag"]](e), orElse);
 });
 /** @internal */
@@ -24088,8 +24070,12 @@ var uninterruptibleMask = (f) => withFiber((fiber) => {
 /** @internal */
 var all$1 = (arg, options) => {
 	if (isIterable(arg)) return options?.mode === "result" ? forEach$1(arg, result, options) : forEach$1(arg, identity, options);
-	else if (options?.discard) return options.mode === "result" ? forEach$1(Object.values(arg), result, options) : forEach$1(Object.values(arg), identity, options);
-	return suspend$1(() => map$2(forEach$1(Object.entries(arg), ([key, effect]) => map$2(options?.mode === "result" ? result(effect) : effect, (value) => [key, value]), { concurrency: options?.concurrency }), Object.fromEntries));
+	const fields = arg;
+	if (options?.discard) {
+		const effects = ownEnumerableKeys(fields).map((key) => fields[key]);
+		return options.mode === "result" ? forEach$1(effects, result, options) : forEach$1(effects, identity, options);
+	}
+	return suspend$1(() => map$2(forEach$1(ownEnumerableKeys(fields).map((key) => [key, fields[key]]), ([key, effect]) => map$2(options?.mode === "result" ? result(effect) : effect, (value) => [key, value]), { concurrency: options?.concurrency }), Object.fromEntries));
 };
 /** @internal */
 var whileLoop = /*#__PURE__*/ makePrimitive({
@@ -24281,26 +24267,36 @@ var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterru
 	if (immediate) child.evaluate(effect);
 	else {
 		child._asyncContext = captureAsyncContext();
-		parentRuntime.currentDispatcher.scheduleTask(() => child.evaluate(effect), 0);
+		let resumed = false;
+		child.yieldWith(() => {
+			resumed = true;
+		});
+		parentRuntime.currentDispatcher.scheduleTask(() => {
+			if (resumed) return;
+			child.evaluate(effect);
+		}, 0);
 	}
 	return child;
 };
-/** @internal */
-var runForkWith = (context) => (effect, options) => {
-	const fiber = new FiberImpl(options?.scheduler ? add(context, Scheduler, options.scheduler) : context, options?.uninterruptible !== true);
+var runFiber = (context, effect, options) => {
+	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
 	fiber.evaluate(effect);
-	if (fiber._exit) return fiber;
-	if (options?.signal) {
-		if (options.signal.aborted) fiber.interruptUnsafe();
-		else {
-			const abort = () => fiber.interruptUnsafe();
-			options.signal.addEventListener("abort", abort, { once: true });
-			fiber.addObserver(() => options.signal.removeEventListener("abort", abort));
+	if (!fiber._exit) {
+		const signal = options?.signal;
+		if (signal) {
+			if (signal.aborted) fiber.interruptUnsafe();
+			else {
+				const abort = () => fiber.interruptUnsafe();
+				signal.addEventListener("abort", abort, { once: true });
+				fiber.addObserver(() => signal.removeEventListener("abort", abort));
+			}
 		}
+		options?.onFiberStart?.(fiber);
 	}
-	if (options?.onFiberStart) options.onFiberStart(fiber);
 	return fiber;
 };
+/** @internal */
+var runForkWith = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
 /** @internal */
 var runPromiseExitWith = (context) => {
 	const runFork = runForkWith(context);
@@ -25018,13 +25014,15 @@ var doneUnsafe = (self, effect) => {
 * and `Layer`, while this module is useful when code needs to create, provide,
 * fork, close, or inspect scopes directly.
 *
+* By default, closing a scope runs finalizers one at a time, most recently
+* registered first. A scope with the parallel strategy runs them concurrently.
+*
 * @stability stable
 * @since 2.0.0
 */
 /**
 * Creates a new `Scope` synchronously without wrapping it in an `Effect`.
-* This is useful when you need a scope immediately but should be used with caution
-* as it doesn't provide the same safety guarantees as the `Effect`-wrapped version.
+* The finalizer strategy defaults to `"sequential"`.
 *
 * **When to use**
 *
@@ -25138,10 +25136,13 @@ var forkUnsafe = scopeForkUnsafe;
 *
 * **Details**
 *
-* Finalizers run in the scope's configured order and receive the supplied
-* `Exit`.
+* Each finalizer receives the supplied `Exit`. A sequential scope runs them
+* one at a time in reverse registration order; a parallel scope runs them
+* concurrently.
+*
 * By default, finalizers run uninterruptibly, so interrupting the closing fiber
-* waits for them to finish; a finalizer can explicitly restore interruptibility.
+* waits for them to finish. A finalizer can use `Effect.interruptible` to
+* allow interruption within part of its cleanup.
 *
 * **Gotchas**
 *
@@ -25911,6 +25912,7 @@ var formatIsoOffset = (self) => {
 };
 /** @internal */
 var formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
+globalThis.String;
 // node_modules/effect/dist/internal/layer.js
 var provideLayer = (self, layer, options) => scopedWith((scope) => flatMap$1(options?.local ? buildWithMemoMap(layer, makeMemoMapUnsafe(), scope) : buildWithScope(layer, scope), (context) => provideContext(self, context)));
 /** @internal */
@@ -25948,6 +25950,8 @@ var isEffect = isEffect$1;
 * results under the same keys. By default, the combined effect fails on the
 * first failure; with concurrent execution, effects that have already started
 * may be interrupted, while effects not yet started are skipped.
+* Record inputs use own enumerable string and symbol properties.
+* Non-enumerable and inherited properties are ignored.
 *
 * Options:
 *
@@ -25955,6 +25959,18 @@ var isEffect = isEffect$1;
 * `mode: "result"` to run every effect and collect each success or failure as a
 * `Result` in the same output shape. Use `discard: true` to ignore successful
 * values and return `void`.
+*
+* With concurrent execution, a failure requests interruption of other effects
+* that have already started. The returned effect waits for those fibers to finish,
+* including their finalizers. Uninterruptible regions can delay completion.
+* This fail-fast behavior does not apply to `mode: "result"`. Concurrent
+* effects inherit the surrounding region's interruptibility.
+*
+* **Gotchas**
+*
+* Waiting for fiber cleanup does not ensure external work stops: a Promise
+* can keep running unless the operation honors cancellation. Fibers started
+* with `forkDetach` are not awaited.
 *
 * **Example** (Collecting tuple results in order)
 *
@@ -26060,8 +26076,8 @@ var all = all$1;
 * The `forEach` function applies a provided operation to each element in the
 * iterable, producing a new effect that returns an array of results.
 *
-* If any effect fails, the iteration stops immediately (short-circuiting), and
-* the error is propagated.
+* If any effect fails, the iteration short-circuits and propagates the error
+* after cleanup.
 *
 * Concurrency:
 *
@@ -26072,6 +26088,17 @@ var all = all$1;
 *
 * If the `discard` option is set to `true`, the intermediate results are not
 * collected, and the final result of the operation is `void`.
+*
+* With concurrent execution, a failure requests interruption of other effects
+* that have already started. The returned effect waits for those fibers to finish,
+* including their finalizers. Uninterruptible regions can delay completion.
+* Concurrent effects inherit the surrounding region's interruptibility.
+*
+* **Gotchas**
+*
+* Waiting for fiber cleanup does not ensure external work stops: a Promise
+* can keep running unless the operation honors cancellation. Fibers started
+* with `forkDetach` are not awaited.
 *
 * **Example** (Mapping over an iterable with effects)
 *
@@ -26285,6 +26312,11 @@ var succeed$1 = succeed$4;
 * functions, and helping TypeScript unify return types when branches construct
 * different effects. Any side effects or scoped captures inside the thunk are
 * re-executed on each invocation.
+*
+* **Gotchas**
+*
+* If the thunk throws, the thrown value is treated as a defect, not as a typed
+* failure. Use `Effect.try` when a throw should become a typed failure.
 *
 * **Example** (Lazily evaluating side effects)
 *
@@ -26750,9 +26782,8 @@ var option = option$1;
 * `exit` wraps an effect's success or failure inside an `Exit` type, allowing
 * you to handle both cases explicitly.
 *
-* The resulting effect cannot fail because the failure is encapsulated within
-* the `Exit.Failure` type. The error type is set to `never`, indicating that
-* the effect is structured to never fail directly.
+* If the running fiber is interrupted in an interruptible region, `exit`
+* does not turn that interruption into an `Exit` value.
 *
 * **Example** (Capturing completion as Exit)
 *
@@ -26770,6 +26801,7 @@ var option = option$1;
 * Effect.runSync(program2) // => Exit.fail("Something went wrong")
 * ```
 *
+* @see {@link catchCause} for fiber interruption versus interruption in a cause
 * @see {@link option} for a version that uses `Option` instead.
 * @see {@link result} for a version that uses `Result` instead.
 *
@@ -26986,8 +27018,7 @@ var catchTag = catchTag$1;
 */
 var catchTags = catchTags$1;
 /**
-* Handles both recoverable and unrecoverable errors by providing a recovery
-* effect.
+* Runs a recovery effect with the full cause of failure.
 *
 * **When to use**
 *
@@ -26997,7 +27028,15 @@ var catchTags = catchTags$1;
 *
 * **Details**
 *
-* When to Recover from Defects:
+* The handler can recover from an interruption in the cause, such as one from
+* `Effect.interrupt` or from joining an interrupted fiber.
+*
+* Interruption of the fiber running `catchCause` is different. In an
+* interruptible region, the handler is skipped and the fiber runs its cleanup
+* before exiting. A handler in an uninterruptible region can handle an
+* interruption delivered in an inner interruptible region. A pending request
+* alone neither invokes that handler nor adds an interruption to an unrelated
+* failure while the fiber remains uninterruptible.
 *
 * Defects are unexpected errors that typically shouldn't be recovered from, as
 * they often indicate serious issues. However, in some cases, such as
@@ -27291,9 +27330,10 @@ var scoped = scoped$1;
 *
 * **Details**
 *
-* If acquisition succeeds, the release finalizer is added to the current scope
-* and is guaranteed to run when that scope closes. The finalizer receives the
-* `Exit` value used to close the scope.
+* After successful acquisition, release is registered on the scope. If the
+* scope is open, `Scope.close` runs it according to the scope's finalizer
+* strategy and passes it the closing `Exit`. If the scope is already closed,
+* release runs immediately with that `Exit`.
 *
 * By default, acquisition is protected by an uninterruptible region. Pass
 * `{ interruptible: true }` to allow the acquisition effect to be interrupted.
@@ -28028,7 +28068,7 @@ var compareMagnitude = (self, that) => {
 	const exponentDifference = BigInt(selfDigits.length - thatDigits.length) - BigInt(self.scale) + BigInt(that.scale);
 	if (exponentDifference !== bigint0) return exponentDifference < bigint0 ? -1 : 1;
 	const length = Math.max(selfDigits.length, thatDigits.length);
-	return String$4(selfDigits.padEnd(length, "0"), thatDigits.padEnd(length, "0"));
+	return String$5(selfDigits.padEnd(length, "0"), thatDigits.padEnd(length, "0"));
 };
 var compare = (self, that) => {
 	if (self.scale === that.scale) return compareBigInt(self.value, that.value);
@@ -28155,6 +28195,10 @@ var toExponential = (n) => {
 * @since 2.0.0
 */
 var isZero = (n) => n.value === bigint0;
+var typedArrayPrototype = /*#__PURE__*/ Object.getPrototypeOf(Uint8Array.prototype);
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")).get;
 var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 var codes = /*#__PURE__*/ (/* @__PURE__ */ new Uint8Array(123)).fill(255);
 for (let i = 0; i < 64; i++) codes[/*#__PURE__*/ alphabet.charCodeAt(i)] = i;
@@ -28337,13 +28381,15 @@ var getExpected = /*#__PURE__*/ memoize((ast) => {
 });
 // node_modules/effect/dist/internal/schema/parser.js
 /** @internal */
-var missing = /*#__PURE__*/ Symbol();
+var missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
 /** @internal */
 var succeed = succeed$3;
 /** @internal */
 var missingExit = /*#__PURE__*/ succeed(missing);
 /** @internal */
-var sameExit = /*#__PURE__*/ succeed(missing);
+var sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [missing]: true });
+/** @internal */
+var isSameExit = (result) => result[missing] === true;
 /** @internal */
 var toOption = (value) => value === missing ? none() : some(value);
 /** @internal */
@@ -29292,9 +29338,9 @@ function passthrough() {
 * **Details**
 *
 * Decoding coerces the string to a number like `Number(s)`. Encoding coerces
-* the number to a string like `String(n)`. This does not validate that the
-* result is finite; combine with `Schema.Finite` or `Schema.Int` for stricter
-* checks.
+* the number to a string like `String(n)`, except that negative zero is
+* preserved as `"-0"`. This does not validate that the result is finite;
+* combine with `Schema.Finite` or `Schema.Int` for stricter checks.
 *
 * **Example** (Converting a string to a number)
 *
@@ -29314,7 +29360,7 @@ function passthrough() {
 * @category converting
 * @since 4.0.0
 */
-var numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ String$3());
+var numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
 // node_modules/effect/dist/SchemaAST.js
 /**
 * Represents Effect schemas as runtime trees.
@@ -29471,6 +29517,13 @@ var ASTNodeImpl = class {
 		return `<${this._tag}>`;
 	}
 };
+function flipChecks(ast) {
+	return ast.checks === ast.encodingChecks ? ast : copy(ast, {
+		checks: ast.encodingChecks,
+		encodingChecks: ast.checks,
+		encoding: void 0
+	});
+}
 /**
 * Constructs a {@link Declaration}.
 *
@@ -29508,17 +29561,22 @@ var Declaration = class extends ASTNodeImpl {
 			}
 		};
 	}
-	_rebuild(recur, checks, encodingChecks, run, encodingRun) {
-		const tps = mapOrSame(this.typeParameters, recur);
-		return tps === this.typeParameters && checks === this.checks && encodingChecks === this.encodingChecks && run === this.run && encodingRun === this.encodingRun ? this : new Declaration(tps, run, this.annotations, checks, void 0, this.context, encodingChecks, encodingRun);
-	}
 	/** @internal */
 	recur(recur) {
-		return this._rebuild(recur, this.checks, this.encodingChecks, this.run, this.encodingRun);
+		const typeParameters = mapOrSame(this.typeParameters, recur);
+		return typeParameters === this.typeParameters ? this : copy(this, {
+			typeParameters,
+			encoding: void 0
+		});
 	}
 	/** @internal */
 	flip(recur) {
-		return this._rebuild(recur, this.encodingChecks, this.checks, this.encodingRun ?? this.run, this.run);
+		const out = flipChecks(this.recur(recur));
+		return this.run === this.encodingRun ? out : copy(out, {
+			run: this.encodingRun ?? this.run,
+			encodingRun: this.run,
+			encoding: void 0
+		});
 	}
 	/** @internal */
 	getExpected() {
@@ -29849,18 +29907,15 @@ var Arrays = class extends ASTNodeImpl {
 			}
 		};
 	}
-	_rebuild(recur, checks, encodingChecks) {
-		const elements = mapOrSame(this.elements, recur);
-		const rest = mapOrSame(this.rest, recur);
-		return elements === this.elements && rest === this.rest && checks === this.checks && encodingChecks === this.encodingChecks ? this : new Arrays(this.isMutable, elements, rest, this.annotations, checks, void 0, this.context, encodingChecks);
-	}
 	/** @internal */
 	recur(recur) {
-		return this._rebuild(recur, this.checks, this.encodingChecks);
+		const elements = mapOrSame(this.elements, recur);
+		const rest = mapOrSame(this.rest, recur);
+		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
 	}
 	/** @internal */
 	flip(recur) {
-		return this._rebuild(recur, this.encodingChecks, this.checks);
+		return flipChecks(this.recur(recur));
 	}
 	/** @internal */
 	getExpected() {
@@ -29870,7 +29925,7 @@ var Arrays = class extends ASTNodeImpl {
 /** @internal */
 function stepArray(s, item, exit, i) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
-	const value = exit === sameExit ? item : exit[args];
+	const value = isSameExit(exit) ? item : exit[args];
 	if (value !== missing) s.output[i] = value;
 	else {
 		const p = s.getParser(s.tailThreshold, i);
@@ -30016,7 +30071,8 @@ var Objects = class extends ASTNodeImpl {
 				properties = ast.propertySignatures.map((ps) => ({
 					parser: compileField(ps.type),
 					name: ps.name,
-					type: ps.type
+					type: ps.type,
+					ownOnly: requiresOwnProperty(ps.name)
 				}));
 				indexes = indexCount ? ast.indexSignatures.map((is) => ({
 					is,
@@ -30030,7 +30086,7 @@ var Objects = class extends ASTNodeImpl {
 			const expectedKeys = new Set(ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name));
 			const finishIndex = (s, key, k2, inputValue, exitValue) => {
 				if (exitValue._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? void_$1;
-				const value = exitValue === sameExit ? inputValue : exitValue[args];
+				const value = isSameExit(exitValue) ? inputValue : exitValue[args];
 				if (k2 !== missing && value !== missing) {
 					if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))) return void_$1;
 					assignProperty(s.out, k2, value);
@@ -30044,7 +30100,7 @@ var Objects = class extends ASTNodeImpl {
 					exitKey = eff;
 				}
 				if (exitKey._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? void_$1;
-				const k2 = exitKey === sameExit ? key : exitKey[args];
+				const k2 = isSameExit(exitKey) ? key : exitKey[args];
 				const inputValue = s.input[key];
 				const result = index.parserValue(inputValue, s.options);
 				return effectIsExit(result) ? finishIndex(s, key, k2, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit));
@@ -30078,10 +30134,10 @@ var Objects = class extends ASTNodeImpl {
 				if (onExcessPropertyError) {
 					const coveredKeys = indexKeys ? new Set(expectedKeys) : expectedKeys;
 					if (indexKeys) for (const keys of indexKeys) for (const key of keys) coveredKeys.add(key);
-					const inputKeys = Reflect.ownKeys(record);
+					const inputKeys = ownEnumerableKeys(record);
 					for (let i = 0; i < inputKeys.length; i++) {
 						const key = inputKeys[i];
-						if (!coveredKeys.has(key) && Object.prototype.propertyIsEnumerable.call(record, key)) {
+						if (!coveredKeys.has(key)) {
 							const unexpected = new UnexpectedKey(ast, record[key], options);
 							const issue = new Pointer([key], unexpected);
 							if (errorsAllOption) {
@@ -30154,11 +30210,11 @@ var Objects = class extends ASTNodeImpl {
 				for (let index = 0; index < props.length; index++) {
 					const property = props[index];
 					const name = property.name;
-					const hasKey = hasPropertySignature(record, name);
+					const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
 					const value = hasKey ? record[name] : missing;
 					const exit = property.parser(value, options);
 					if (!effectIsExit(exit)) return resume(state, index, exit);
-					if (exit === sameExit) {
+					if (isSameExit(exit)) {
 						if (hasKey) assignProperty(out, name, value);
 						continue;
 					}
@@ -30171,7 +30227,8 @@ var Objects = class extends ASTNodeImpl {
 			return succeed(out);
 		};
 	}
-	_rebuild(recur, recurParameter, checks, encodingChecks) {
+	/** @internal */
+	recur(recur, recurParameter = recur) {
 		const props = mapOrSame(this.propertySignatures, (ps) => {
 			const t = recur(ps.type);
 			return t === ps.type ? ps : new PropertySignature(ps.name, t);
@@ -30181,15 +30238,15 @@ var Objects = class extends ASTNodeImpl {
 			const t = recur(is.type);
 			return p === is.parameter && t === is.type ? is : new IndexSignature(p, t);
 		});
-		return props === this.propertySignatures && indexes === this.indexSignatures && checks === this.checks && encodingChecks === this.encodingChecks ? this : new Objects(props, indexes, this.annotations, checks, void 0, this.context, encodingChecks);
+		return props === this.propertySignatures && indexes === this.indexSignatures ? this : copy(this, {
+			propertySignatures: props,
+			indexSignatures: indexes,
+			encoding: void 0
+		});
 	}
 	/** @internal */
 	flip(recur) {
-		return this._rebuild(recur, recur, this.encodingChecks, this.checks);
-	}
-	/** @internal */
-	recur(recur, recurParameter = recur) {
-		return this._rebuild(recur, recurParameter, this.checks, this.encodingChecks);
+		return flipChecks(this.recur(recur));
 	}
 	/** @internal */
 	getExpected() {
@@ -30200,7 +30257,7 @@ var Objects = class extends ASTNodeImpl {
 /** @internal */
 function stepProperty(s, p, exit) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
-	if (exit === sameExit) return;
+	if (isSameExit(exit)) return;
 	const value = exit[args];
 	if (value !== missing) {
 		assignProperty(s.out, p.name, value);
@@ -30218,7 +30275,7 @@ function stepProperty(s, p, exit) {
 }
 var parsePropertiesOptions = {
 	onItem(s, p) {
-		if (!hasPropertySignature(s.input, p.name)) return p.parser(missing, s.options);
+		if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) return p.parser(missing, s.options);
 		const value = s.input[p.name];
 		assignProperty(s.out, p.name, value);
 		return p.parser(value, s.options);
@@ -30235,7 +30292,7 @@ function combineChecks(a, b) {
 }
 /** @internal */
 function struct(fields, checks, annotations) {
-	return new Objects(Reflect.ownKeys(fields).map((key) => {
+	return new Objects(ownEnumerableKeys(fields).map((key) => {
 		return new PropertySignature(key, fields[key].ast);
 	}), [], annotations, checks);
 }
@@ -30247,6 +30304,7 @@ function getAST(self) {
 function union(members, options, checks) {
 	return new Union$1(members.map(getAST), options, void 0, checks);
 }
+/** @internal */
 var toCandidate = /*#__PURE__*/ memoizeIdempotent((ast) => {
 	while (true) {
 		if (isSuspend(ast)) return unknown;
@@ -30346,7 +30404,14 @@ function collectSentinels(ast) {
 var candidateIndexCache = /*#__PURE__*/ new WeakMap();
 var emptyCandidates = /*#__PURE__*/ Object.freeze([]);
 var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
-var hasPropertySignature = (input, key) => key === "__proto__" ? Object.hasOwn(input, key) : key in input;
+var objectPrototypeKeys = /*#__PURE__*/ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
+/**
+* Fields named after `Object.prototype` members must be own properties.
+*
+* @internal
+*/
+var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
+var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
 /** @internal */
 function getCandidateIndex(types) {
 	let index = candidateIndexCache.get(types);
@@ -30487,17 +30552,17 @@ var Union$1 = class extends ASTNodeImpl {
 			return parseUnionCandidates(ast, parser, candidates, input, options);
 		};
 	}
-	_rebuild(recur, checks, encodingChecks) {
-		const types = mapOrSame(this.types, recur);
-		return types === this.types && checks === this.checks && encodingChecks === this.encodingChecks ? this : new Union$1(types, this.options, this.annotations, checks, void 0, this.context, encodingChecks);
-	}
 	/** @internal */
 	recur(recur) {
-		return this._rebuild(recur, this.checks, this.encodingChecks);
+		const types = mapOrSame(this.types, recur);
+		return types === this.types ? this : copy(this, {
+			types,
+			encoding: void 0
+		});
 	}
 	/** @internal */
 	flip(recur) {
-		return this._rebuild(recur, this.encodingChecks, this.checks);
+		return flipChecks(this.recur(recur));
 	}
 	/** @internal */
 	matchPart(s, options) {
@@ -30563,8 +30628,7 @@ function parseUnionCandidates(ast, parser, candidates, input, options) {
 }
 function resumeUnion(eff, state) {
 	return flatMapEager(eff, (_) => {
-		if (state.out === sameExit) return succeed$1(state.input);
-		if (state.out) return state.out;
+		if (state.out) return isSameExit(state.out) ? succeed$1(state.input) : state.out;
 		return fail$1(new AnyOf(state.ast, state.issues ?? [], state.input, state.options));
 	});
 }
@@ -30599,6 +30663,10 @@ function formatIsMutable(isMutable) {
 }
 function formatIsOptional(isOptional) {
 	return isOptional ? "?" : "";
+}
+function memoizeThunk(thunk) {
+	let ast;
+	return () => ast ??= thunk();
 }
 /**
 * Constructs a {@link Filter}.
@@ -30673,7 +30741,6 @@ function isFinite(annotations) {
 			payload: null
 		},
 		toJsonSchema: () => ({ type: "number" }),
-		toCode: () => ({ runtime: "Schema.isFinite()" }),
 		arbitraryConstraint: { number: "finite" },
 		...annotations
 	});
@@ -30742,8 +30809,11 @@ function isPattern$1(regExp, annotations) {
 }
 var bodyOwners = /*#__PURE__*/ new WeakMap();
 function copy(ast, changes) {
-	const out = Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
-	if (Reflect.ownKeys(changes).every((key) => key === "context" || key === "encoding")) bodyOwners.set(out, getContextOwner(ast));
+	return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
+}
+function copyBody(ast, changes) {
+	const out = copy(ast, changes);
+	bodyOwners.set(out, getContextOwner(ast));
 	return out;
 }
 /** @internal */
@@ -30751,20 +30821,20 @@ function getContextOwner(ast) {
 	const existing = bodyOwners.get(ast);
 	if (existing !== void 0) return existing;
 	if (ast.encoding === void 0) return ast;
-	const owner = Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, { encoding: void 0 });
+	const owner = copy(ast, { encoding: void 0 });
 	bodyOwners.set(ast, owner);
 	return owner;
 }
 /** @internal */
 function replaceEncoding(ast, encoding) {
-	return ast.encoding === encoding ? ast : copy(ast, { encoding });
+	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
 }
 /** @internal */
 function replaceContext(ast, context) {
 	if (ast.context === context) return ast;
 	const owner = getContextOwner(ast);
 	if (owner.context === context && owner.encoding === ast.encoding) return owner;
-	return copy(ast, { context });
+	return copyBody(ast, { context });
 }
 /** @internal */
 function getLastEncoding(ast) {
@@ -30772,10 +30842,7 @@ function getLastEncoding(ast) {
 }
 /** @internal */
 function annotate(ast, annotations) {
-	if (ast.checks) {
-		const last = ast.checks[ast.checks.length - 1];
-		return replaceChecks(ast, append(ast.checks.slice(0, -1), last.annotate(annotations)));
-	}
+	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
 	return copy(ast, { annotations: {
 		...ast.annotations,
 		...annotations
@@ -30796,11 +30863,16 @@ function mapLink(link, f) {
 	const to = f(link.to);
 	return to === link.to ? link : new Link(to, link.transformation);
 }
+function mapLast(items, f) {
+	const last = items[items.length - 1];
+	const out = f(last);
+	if (last === out) return items;
+	const copy = [...items];
+	copy[copy.length - 1] = out;
+	return copy;
+}
 function updateLastLink(encoding, f) {
-	const links = encoding;
-	const last = links[links.length - 1];
-	const out = mapLink(last, f);
-	return out === last ? encoding : append(encoding.slice(0, encoding.length - 1), out);
+	return mapLast(encoding, (link) => mapLink(link, f));
 }
 /** @internal */
 function applyToLastLink(f) {
@@ -30846,16 +30918,19 @@ function mapOrSame(as, f) {
 	}
 	return out ?? as;
 }
+function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
+	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
+}
 /** @internal */
 function annotateKey(ast, annotations) {
-	return replaceContext(ast, ast.context ? new Context(ast.context.isOptional, ast.context.isMutable, ast.context.constructorDefault, {
+	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
 		...ast.context.annotations,
 		...annotations
-	}) : new Context(false, false, void 0, annotations));
+	} : annotations);
 }
 /** @internal */
 function withConstructorDefault$1(ast, defaultValue) {
-	return replaceContext(ast, ast.context ? new Context(ast.context.isOptional, ast.context.isMutable, defaultValue, ast.context.annotations) : new Context(false, false, defaultValue));
+	return updateContext(ast, void 0, void 0, defaultValue);
 }
 /**
 * Attaches a `Transformation` to the `to` AST, making it decode from the
@@ -30895,6 +30970,10 @@ function decodeTo$1(from, to, transformation) {
 function isOptional(ast) {
 	return ast.context?.isOptional ?? false;
 }
+/** @internal */
+function isMutable(ast) {
+	return ast.context?.isMutable ?? false;
+}
 function isStructuralCheck(check) {
 	return check.annotations?.["~structural"] === true || check._tag === "FilterGroup" && check.checks.every(isStructuralCheck);
 }
@@ -30906,16 +30985,42 @@ function extractStructuralChecks(checks) {
 	const out = checks.flatMap(extract);
 	return isArrayNonEmpty(out) ? out : void 0;
 }
-function canPreserveEncodingChecks(ast) {
-	let preserve = true;
+function everyNode(root, predicate, proven) {
+	const nodes = /* @__PURE__ */ new Set([root]);
+	for (const ast of nodes) {
+		if (proven?.has(ast)) continue;
+		if (!predicate(ast)) return false;
+		if (!isSuspend(ast) && "recur" in ast) ast.recur(visit);
+	}
+	if (proven) for (const ast of nodes) proven.add(ast);
+	return true;
 	function visit(child) {
-		preserve = preserve && !child.encoding && !isSuspend(child);
-		if (preserve && "recur" in child) child.recur(visit);
+		nodes.add(child);
 		return child;
 	}
-	if ("recur" in ast) ast.recur(visit);
-	return preserve;
 }
+var preservesShape = /*#__PURE__*/ new WeakSet();
+function projectChecks(ast, checks) {
+	const structural = isArrays(ast) || isObjects(ast) || isDeclaration(ast) && ast.typeParameters.length > 0;
+	if (structural && checks.every(isStructuralCheck) || everyNode(ast, (node) => !node.encoding && !isSuspend(node), preservesShape)) return checks;
+	if (structural) return extractStructuralChecks(checks);
+}
+function hasDirectionalParser(ast) {
+	return isDeclaration(ast) && ast.encodingRun !== void 0 && ast.encodingRun !== ast.run;
+}
+function canReuse(root, edge) {
+	function same(ast) {
+		if (isSuspend(ast)) return ast.thunk === edge;
+		return !hasDirectionalParser(ast) && !("encodingChecks" in ast && ast.checks && projectChecks(ast, ast.checks) !== ast.checks);
+	}
+	return everyNode(root, same);
+}
+var types = /*#__PURE__*/ new WeakMap();
+var reversed = /*#__PURE__*/ new WeakMap();
+var encoded = /*#__PURE__*/ new WeakSet();
+var reprojected = /*#__PURE__*/ new WeakSet();
+var flippedFrom = /*#__PURE__*/ new WeakMap();
+var flippedThunks = /*#__PURE__*/ new WeakMap();
 /**
 * Strips all encoding transformations from an AST, returning the decoded
 * (type-level) representation.
@@ -30942,22 +31047,43 @@ function canPreserveEncodingChecks(ast) {
 * @category transforming
 * @since 4.0.0
 */
-var toType = /*#__PURE__*/ memoizeIdempotent((ast) => {
+var toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
+var toFlippedType = /*#__PURE__*/ memoize((ast) => {
+	const source = flippedFrom.get(ast);
+	if (source && encoded.has(source)) return source;
+	const out = stripEncoding(ast);
+	if (source) encoded.add(out);
+	return out;
+});
+function stripEncoding(ast) {
+	const cached = types.get(ast);
+	if (cached) return cached;
+	const source = flippedFrom.get(ast);
+	const wasProjected = source && types.get(source) === source;
+	const out = source && reversed.get(source) || projectType(ast);
+	if (wasProjected) reversed.set(source, out);
+	types.set(ast, out);
+	if (out !== ast) types.set(out, out);
+	return out;
+}
+function projectOwner(ast, project) {
 	const owner = getContextOwner(ast);
 	if (owner !== ast) {
-		const type = toType(owner);
-		return type === owner && ast.encoding === void 0 ? ast : replaceContext(type, ast.context);
+		const out = project(owner);
+		return out === owner && !ast.encoding ? ast : replaceContext(out, ast.context);
 	}
-	const type = "recur" in ast ? ast.recur(toType) : ast;
-	if ("encodingChecks" in type && type.encodingChecks) {
-		const checks = canPreserveEncodingChecks(ast) ? type.encodingChecks : isArrays(type) || isObjects(type) || isDeclaration(type) && type.typeParameters.length > 0 ? extractStructuralChecks(type.encodingChecks) : void 0;
-		return copy(type, {
-			encodingChecks: void 0,
-			checks: combineChecks(type.checks, checks)
-		});
-	}
-	return type;
-});
+}
+function projectType(ast) {
+	const owned = projectOwner(ast, stripEncoding);
+	if (owned) return owned;
+	if (isSuspend(ast)) return flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding);
+	const type = "recur" in ast ? ast.recur(stripEncoding) : ast;
+	if ("encodingChecks" in type && type.encodingChecks) return copy(type, {
+		encodingChecks: void 0,
+		checks: combineChecks(projectChecks(ast, type.encodingChecks), type.checks)
+	});
+	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
+}
 /**
 * Returns the encoded (wire-format) AST by flipping and then stripping
 * encodings.
@@ -30985,18 +31111,16 @@ var toType = /*#__PURE__*/ memoizeIdempotent((ast) => {
 * @category transforming
 * @since 4.0.0
 */
-var toEncoded = /*#__PURE__*/ memoizeIdempotent((ast) => {
-	return toType(flip(ast));
-});
+var toEncoded = (ast) => toType(flip(ast));
 function flipEncoding(ast, encoding) {
-	const links = encoding;
-	const len = links.length;
-	const last = links[len - 1];
-	const ls = [new Link(flip(replaceEncoding(ast, void 0)), links[0].transformation.flip())];
-	for (let i = 1; i < len; i++) ls.unshift(new Link(flip(links[i - 1].to), links[i].transformation.flip()));
-	const to = flip(last.to);
-	if (to.encoding) return replaceEncoding(to, [...to.encoding, ...ls]);
-	else return replaceEncoding(to, ls);
+	let from = replaceEncoding(ast, void 0);
+	const reversed = encoding.map((link) => {
+		const out = new Link(flip(from), link.transformation.flip());
+		from = link.to;
+		return out;
+	}).reverse();
+	const to = flip(from);
+	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
 }
 /**
 * Swaps the decode and encode directions of an AST's {@link Encoding} chain.
@@ -31017,19 +31141,47 @@ function flipEncoding(ast, encoding) {
 * @since 4.0.0
 */
 var flip = /*#__PURE__*/ memoize((ast) => {
-	if (ast.encoding) return flipEncoding(ast, ast.encoding);
-	const owner = getContextOwner(ast);
-	if (owner !== ast) {
-		const flipped = flip(owner);
-		return flipped === owner ? ast : replaceContext(flipped, ast.context);
-	}
-	return "flip" in ast ? ast.flip(flip) : "recur" in ast ? ast.recur(flip) : ast;
+	const out = flipAST(ast);
+	if (out !== ast) flippedFrom.set(out, ast);
+	return out;
 });
+function flipAST(ast) {
+	if (ast.encoding) return flipEncoding(ast, ast.encoding);
+	const owned = projectOwner(ast, flip);
+	if (owned) return owned;
+	if (isSuspend(ast)) {
+		const previous = flippedThunks.get(ast.thunk);
+		if (previous) return copy(ast, { thunk: previous.source.thunk });
+		const flipped = ast.recur(flip);
+		flippedThunks.set(flipped.thunk, {
+			source: ast,
+			project(node) {
+				const thunk = memoizeThunk(() => reverseBody(ast.thunk(), thunk));
+				return copy(node, { thunk });
+			}
+		});
+		return flipped;
+	}
+	return "flip" in ast ? ast.flip(flip) : ast;
+}
+function reverseBody(body, edge) {
+	if (types.get(body) !== body) return stripEncoding(flip(body));
+	const existing = reversed.get(body);
+	if (existing) return existing;
+	if (canReuse(body, edge)) {
+		reversed.set(body, body);
+		return body;
+	}
+	const out = stripEncoding(flip(body));
+	if (reprojected.has(body) && !reversed.has(out)) reversed.set(out, body);
+	reprojected.add(out);
+	return out;
+}
 function fromConst(ast, value) {
-	const succeed$8 = value === 0 ? sameExit : succeed(value);
+	const succeed$7 = value === 0 ? sameExit : succeed(value);
 	return (input, options) => {
 		if (input === missing) return missingExit;
-		if (input === value) return succeed$8;
+		if (input === value) return succeed$7;
 		return fail$1(new InvalidType(ast, input, options));
 	};
 }
@@ -31160,7 +31312,7 @@ var unknownToStringTree = /*#__PURE__*/ new Link(/* @__PURE__ */ new Declaration
 	toCodecStringTree: () => void 0
 }), /*#__PURE__*/ passthrough());
 // node_modules/effect/dist/internal/schema/interpreter.js
-var flatMapTransformation = (result, current, f) => result === sameExit ? f(current) : flatMapEager(result, f);
+var flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
 function compileTransformation(transformation) {
 	const apply = compileTransformationUnsafe(transformation);
 	return (result, current, options) => {
@@ -31173,11 +31325,11 @@ function compileTransformation(transformation) {
 }
 function compileTransformationUnsafe(transformation) {
 	if (transformation._tag === "Middleware") return (result, current, options) => {
-		return fromOptionalEffect(result === sameExit ? transformation.decode(succeed(toOption(current)), options) : transformation.decode(mapEager(result, toOption), options));
+		return fromOptionalEffect(isSameExit(result) ? transformation.decode(succeed(toOption(current)), options) : transformation.decode(mapEager(result, toOption), options));
 	};
 	const getter = transformation.decode;
 	switch (getter._tag) {
-		case "Passthrough": return (result, current) => result === sameExit ? succeed(current) : result;
+		case "Passthrough": return (result, current) => isSameExit(result) ? succeed(current) : result;
 		case "Transform": {
 			const transform = (value) => value === missing ? missingExit : succeed(getter.transform(value));
 			return (result, current) => flatMapTransformation(result, current, transform);
@@ -31210,11 +31362,11 @@ function withDefault(ast, parser) {
 		const result = defaultValue;
 		if (effectIsExit(result) && result._tag === "Success") {
 			const local = parser(result[args], options);
-			return local === sameExit ? result : local;
+			return isSameExit(local) ? result : local;
 		}
 		return flatMapEager(wrapEncoding(ast, input, options, result), (value) => {
 			const local = parser(value, options);
-			return local === sameExit ? succeed(value) : local;
+			return isSameExit(local) ? succeed(value) : local;
 		});
 	};
 }
@@ -31240,7 +31392,7 @@ function compile(ast, compile, compileField, base, specialize) {
 			if (encodingChecks && !options.disableChecks) {
 				if (effectIsExit(result)) {
 					if (result._tag === "Success") {
-						const output = result === sameExit ? input : result[args];
+						const output = isSameExit(result) ? input : result[args];
 						if (input !== missing && output !== missing) {
 							const issues = collectIssues(encodingChecks, input, void 0, ast, options);
 							if (issues) result = fail$1(new Composite(ast, issues, input, options));
@@ -31257,7 +31409,7 @@ function compile(ast, compile, compileField, base, specialize) {
 			if (checks && !options.disableChecks) {
 				if (effectIsExit(result)) {
 					if (result._tag === "Success") {
-						const value = result === sameExit ? input : result[args];
+						const value = isSameExit(result) ? input : result[args];
 						if (value === missing) return result;
 						const issues = collectIssues(checks, value, void 0, ast, options);
 						if (issues) result = fail$1(new Composite(ast, issues, value, options));
@@ -31290,19 +31442,19 @@ function compile(ast, compile, compileField, base, specialize) {
 					result = next(current, options);
 				} else result = flatMapEager(result, (value) => {
 					const nextResult = next(value, options);
-					return nextResult === sameExit ? succeed(value) : nextResult;
+					return isSameExit(nextResult) ? succeed(value) : nextResult;
 				});
 			}
 		}
 		if (result._tag === "Success") {
 			const value = result[args];
 			const local = parseLocal(value, options);
-			return local === sameExit ? result : local;
+			return isSameExit(local) ? result : local;
 		}
 		result = wrapEncoding(ast, input, options, result);
 		return flatMapEager(result, (value) => {
 			const local = parseLocal(value, options);
-			return local === sameExit ? succeed(value) : local;
+			return isSameExit(local) ? succeed(value) : local;
 		});
 	};
 }
@@ -31379,13 +31531,8 @@ function resolve$1(ast) {
 */
 function makeEffect(schema) {
 	const ast = schema.ast;
-	let parser;
-	return (input, options) => {
-		return (parser ??= runWithCompiler(constructorCompiler, toType(ast)))(input, options?.disableChecks ? options?.parseOptions ? {
-			...options.parseOptions,
-			disableChecks: true
-		} : { disableChecks: true } : options?.parseOptions);
-	};
+	let entry;
+	return (input, options) => constructEffect(entry ??= resolve$1(toType(ast)), input, constructorParseOptions(options));
 }
 /**
 * Creates a synchronous maker that returns `Option.some` with the constructed
@@ -31408,12 +31555,7 @@ function makeEffect(schema) {
 */
 function makeOption(schema) {
 	const parser = makeEffect(schema);
-	return (input, options) => {
-		const exit = runSyncExit(parser(input, options));
-		if (isSuccess(exit)) return some(exit.value);
-		getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
-		return none();
-	};
+	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
 }
 /**
 * Creates a synchronous maker for the schema's decoded type side.
@@ -31467,8 +31609,7 @@ function make$2(schema) {
 * @since 4.0.0
 */
 function decodeUnknownEffect$1(schema, options) {
-	const parser = run(schema.ast);
-	return options === void 0 ? parser : (input, overrideOptions) => parser(input, mergeParseOptions(options, overrideOptions));
+	return withParseOptions(run(schema.ast), options);
 }
 /**
 * Creates a decoder for `unknown` input that reports failure safely as a
@@ -31500,10 +31641,12 @@ function decodeUnknownEffect$1(schema, options) {
 function decodeUnknownResult$1(schema, options) {
 	return asResult(decodeUnknownEffect$1(schema, options));
 }
-var mergeParseOptions = (options, overrideOptions) => overrideOptions ? {
-	...options,
-	...overrideOptions
-} : options;
+function withParseOptions(parse, options) {
+	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
+		...options,
+		...overrides
+	} : options);
+}
 var getValue = (value) => {
 	if (value === missing) return fail$1(new InvalidValue());
 	return succeed$1(value);
@@ -31513,21 +31656,23 @@ function run(ast) {
 	return runWithCompiler(normalCompiler, ast);
 }
 function parserResult(result, input) {
-	if (result === sameExit) return succeed$1(input);
+	if (isSameExit(result)) return succeed$1(input);
 	if (!effectIsExit(result)) return flatMapEager(result, getValue);
 	return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
 }
 function runWithCompiler(compiler, ast) {
 	let parser;
 	return (input, options) => {
-		const result = (parser ??= compiler(ast))(input, options ?? defaultParseOptions);
-		if (result === sameExit) return succeed$1(input);
-		if (!effectIsExit(result)) return flatMapEager(result, getValue);
-		return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
+		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
 	};
 }
 function asExit(parser) {
 	return (input, options) => runSyncExit(parser(input, options));
+}
+function exitToOption(exit) {
+	if (isSuccess(exit)) return some(exit.value);
+	getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
+	return none();
 }
 function asResult(parser) {
 	const parserExit = asExit(parser);
@@ -31551,12 +31696,18 @@ function makeConstructorSync(ast) {
 	let entry;
 	return (input, options) => constructSync(entry ??= resolve$1(ast), input, options);
 }
-function constructSync(entry, input, options) {
-	const parseOptions = options?.disableChecks ? options.parseOptions ? {
+function constructorParseOptions(options) {
+	return options?.disableChecks ? {
 		...options.parseOptions,
 		disableChecks: true
-	} : { disableChecks: true } : options?.parseOptions ?? defaultParseOptions;
-	const make = entry.make;
+	} : options?.parseOptions ?? defaultParseOptions;
+}
+function constructEffect(entry, input, options) {
+	return parserResult(entry.makeEffect(input, options), input);
+}
+function constructSync(entry, input, options) {
+	const parseOptions = constructorParseOptions(options);
+	const make = compilerAdaptersEnabled ? entry.make : void 0;
 	if (make !== void 0 && input !== missing) {
 		let output;
 		try {
@@ -31566,7 +31717,7 @@ function constructSync(entry, input, options) {
 		}
 		if (output !== invalid && output !== missing) return output;
 	}
-	return runSync(parserResult(entry.makeEffect(input, parseOptions), input), constructorDefectMessage);
+	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
 }
 /**
 * Constructs a class instance from its type-side declaration.
@@ -31590,7 +31741,6 @@ function makeClassSync(ast, input, options, construct) {
 	}
 }
 var normalCompiler = (ast) => resolve$1(ast).parser;
-var constructorCompiler = (ast) => resolve$1(ast).makeEffect;
 // node_modules/effect/dist/internal/schema/make.js
 /** @internal */
 var TypeId$3 = "~effect/Schema/Schema";
@@ -32101,11 +32251,14 @@ function makeStruct(ast, fields) {
 *
 * Each field value is a schema. Use {@link optionalKey} or {@link optional} to
 * mark fields as optional, and {@link mutableKey} to mark them as mutable.
+* Field definitions are discovered from own enumerable string and symbol
+* properties of `fields`. Non-enumerable and inherited definitions are ignored.
 *
 * The resulting schema's `Type` is a readonly object type with the fields'
 * decoded types. The `Encoded` form mirrors the field schemas' encoded types.
-* Declared fields may be inherited and are copied to own properties in the
-* output. The `__proto__` field is accepted only when it is an own property.
+* Declared fields on the input may be non-enumerable or inherited and are copied
+* to own properties in the output. The `__proto__` field is accepted only when
+* it is an own property.
 * Parsing does not guarantee that output keys retain their input order.
 *
 * **Example** (Defining a basic struct)
@@ -32147,14 +32300,20 @@ function makeUnion(ast, members) {
 	});
 }
 /**
-* Creates a union schema from an array of member schemas. Members are tested in
-* order; the first match is returned.
+* Creates a union schema from a fixed-length tuple of member schemas. Members
+* are tested in order; the first match is returned.
 *
 * **Details**
 *
 * Optionally, specify `mode`:
 * - `"anyOf"` (default) — matches if any member matches.
 * - `"oneOf"` — matches if exactly one member matches.
+*
+* **Gotchas**
+*
+* Use an inline tuple or `as const`. Widened arrays, such as `Object.values(...)`
+* or `.map(...)` results, and open-ended tuples are unsupported despite being
+* accepted by the signature.
 *
 * **Example** (Defining a string or number union)
 *
@@ -32175,7 +32334,12 @@ function Union(members, options) {
 	return makeUnion(union(members, options, void 0), members);
 }
 /**
-* Creates a union schema from an array of literal values.
+* Creates a union schema from a fixed-length tuple of literal values.
+*
+* **Gotchas**
+*
+* Use an inline tuple or `as const` to preserve positions for `mapMembers` and
+* `transform`. Widened arrays and open-ended tuples are unsupported.
 *
 * **Example** (Defining status codes)
 *
@@ -32449,10 +32613,8 @@ function isPattern(regExp, annotations) {
 	const source = regExp.source;
 	const flags = regExp.flags;
 	const canExport = /^[dg]*uy?$/.test(flags);
-	const runtimeRegExp = flags === "" ? `new globalThis.RegExp(${format$1(source)})` : `new globalThis.RegExp(${format$1(source)}, ${format$1(flags)})`;
 	return isPattern$1(regExp, {
 		toJsonSchema: () => canExport ? { pattern: flags.endsWith("y") ? `^(?:${source})` : source } : [{}, true],
-		toCode: () => ({ runtime: `Schema.isPattern(${runtimeRegExp})` }),
 		...annotations
 	});
 }
@@ -32467,7 +32629,6 @@ function makeIsMinLength(minLength, minCodePoints, annotations) {
 			minLength: minCodePoints,
 			minItems: minLength
 		}, true] : [{}, true],
-		toCode: () => ({ runtime: `Schema.isMinLength(${minLength})` }),
 		[STRUCTURAL_ANNOTATION_KEY]: true,
 		arbitraryConstraint: { minLength },
 		...annotations
@@ -32531,7 +32692,7 @@ globalThis.Uint8Array;
 * @category schemas
 * @since 3.10.0
 */
-function Redacted(value$3, options) {
+function Redacted(value$4, options) {
 	const label = typeof options?.label === "string" ? options.label : void 0;
 	const disallowJsonEncode = options?.disallowJsonEncode === true;
 	const normalizedOptions = label !== void 0 ? disallowJsonEncode ? {
@@ -32539,8 +32700,8 @@ function Redacted(value$3, options) {
 		disallowJsonEncode: true
 	} : { label } : disallowJsonEncode ? { disallowJsonEncode: true } : void 0;
 	const decodeLabel = label !== void 0 ? decodeUnknownEffect$1(Literal(label)) : void 0;
-	return make(declareConstructor()([value$3], ([value$5]) => (input, ast, poptions) => {
-		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$5)(value(input), poptions), {
+	return make(declareConstructor()([value$4], ([value$3]) => (input, ast, poptions) => {
+		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$3)(value(input), poptions), {
 			onSuccess: (value) => make$4(value, { label: input.label }),
 			onFailure: () => {
 				return new Composite(ast, [new Pointer(["value"], new InvalidValue(void 0, input, poptions))], input, poptions);
@@ -32552,18 +32713,13 @@ function Redacted(value$3, options) {
 			id: "effect/schema/Redacted",
 			payload: normalizedOptions ?? null
 		},
-		toCode: ({ typeParameters }) => ({
-			runtime: normalizedOptions !== void 0 ? `Schema.Redacted(${typeParameters[0].runtime}, ${format$1(normalizedOptions)})` : `Schema.Redacted(${typeParameters[0].runtime})`,
-			Type: `Redacted.Redacted<${typeParameters[0].Type}>`,
-			importDeclarations: [`import * as Redacted from "effect/Redacted"`]
-		}),
 		expected: "Redacted",
-		toCodecJson: ([value$2]) => link()(value$2, {
+		toCodecJson: ([value$5]) => link()(value$5, {
 			decode: transform$1((e) => make$4(e, { label })),
 			encode: disallowJsonEncode ? forbidden((oe) => "Cannot serialize Redacted" + (isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")) : transform$1(value)
 		}),
 		toEquivalence: ([value]) => makeEquivalence(value)
-	}).ast, { value: value$3 });
+	}).ast, { value: value$4 });
 }
 var immerable = /*#__PURE__*/ globalThis.Symbol.for("immer-draftable");
 var payloadToken = {};
@@ -32873,6 +33029,6 @@ var GitService = class extends Service()("GitService", { make: succeed$1({ creat
 } }) }) {
 	static layer = effect(this, this.make);
 };
-export { failCause as $, none as $t, make as A, __commonJSMin as An, isFailReason as At, passthrough$1 as B, map$5 as Bt, SchemaError as C, warning as Cn, try_ as Ct, decodeUnknownEffect as D, HttpCodes as Dn, succeed$2 as Dt, Union as E, HttpClient as En, mergeAll as Et, decodeTo$1 as F, __toESM as Fn, isCanonicalArrayIndex as Ft, all as G, Service as Gt, Pointer as H, succeed$5 as Ht, getIndexSignatureKeys as I, fail$4 as It, catchEager as J, getOrElse as Jt, as as K, flatMap$3 as Kt, toEncoded as L, flatMap$2 as Lt, toCodecStringTree as M, __exportAll as Mn, makeFailReason as Mt, decodeUnknownEffect$1 as N, __require as Nn, pretty as Nt, decodeUnknownResult as O, require_undici as On, fromReasons as Ot, applyToSelfOrLastLinkEncoding as P, __toCommonJS as Pn, reasonAnnotations as Pt, fail$1 as Q, match$3 as Qt, unknown as R, isFailure as Rt, Redacted as S, setSecret as Sn, tryPromise as St, Struct as T, BearerCredentialHandler as Tn, merge as Tt, value as U, try_$2 as Ut, transformEffect$1 as V, mapError$2 as Vt, acquireRelease as W, Reference as Wt, catchTags as X, isNone as Xt, catchTag as Y, getOrUndefined$1 as Yt, catch_ as Z, map$6 as Zt, Literal as _, getInput as _n, runPromise as _t, GitHubApiError as a, format$1 as an, gen as at, NullOr as b, setFailed as bn, sync as bt, InvalidMaxCommentLengthError as c, symbol$1 as cn, logInfo as ct, NixDixError as d, dual as dn, mapEager as dt, some as en, flatMap as et, NixPathInfoError as f, identity as fn, mapError as ft, BooleanLiterals as g, error as gn, provide as gt, Boolean$1 as h, debug as hn, promise as ht, AttributeParseError as i, toJson as in, fromResult as it, makeFilter as j, __esmMin as jn, makeDieReason as jt, isPattern as k, require_tunnel as kn, isDieReason as kt, MissingAttributesError as l, isObject as ln, logWarning as lt, ArraySchema as m, pipe as mn, orElseSucceed as mt, removeWorktree as n, PipeInspectableProto as nn, fnUntraced as nt, InvalidCommentStrategyError as o, symbol as on, isEffect as ot, NotPullRequestContextError as p, memoize as pn, option as pt, catchCause as q, fromNullishOr as qt, ArtifactError as r, assignProperty as rn, forEach as rt, InvalidDirectoryError as s, random as sn, logError as st, GitService as t, Prototype as tn, flatMapEager as tt, NixBuildError as u, isTagged as un, map as ut, Literals as v, getState as vn, scoped as vt, String$1 as w, exec as wn, effect as wt, Number$1 as x, setOutput as xn, tapError as xt, NonEmptyString as y, info as yn, succeed$1 as yt, Transformation as z, isSuccess$1 as zt };
+export { failCause as $, match$3 as $t, make as A, __exportAll as An, isDieReason as At, passthrough$1 as B, isSuccess$1 as Bt, SchemaError as C, BearerCredentialHandler as Cn, tryPromise as Ct, decodeUnknownEffect as D, require_tunnel as Dn, mergeAll as Dt, Union as E, require_undici as En, merge as Et, decodeTo$1 as F, reasonAnnotations as Ft, all as G, Reference as Gt, Pointer as H, mapError$2 as Ht, getIndexSignatureKeys as I, isCanonicalArrayIndex as It, catchEager as J, fromNullishOr as Jt, as as K, Service as Kt, toEncoded as L, fail$4 as Lt, toCodecStringTree as M, __toCommonJS as Mn, makeDieReason as Mt, decodeUnknownEffect$1 as N, __toESM as Nn, makeFailReason as Nt, decodeUnknownResult as O, __commonJSMin as On, succeed$2 as Ot, applyToSelfOrLastLinkEncoding as P, pretty as Pt, fail$1 as Q, map$6 as Qt, unknown as R, flatMap$2 as Rt, Redacted as S, exec as Sn, tapError as St, Struct as T, HttpCodes as Tn, effect as Tt, value as U, succeed$5 as Ut, transformEffect$1 as V, map$5 as Vt, acquireRelease as W, try_$2 as Wt, catchTags as X, getOrUndefined$1 as Xt, catchTag as Y, getOrElse as Yt, catch_ as Z, isNone as Zt, Literal as _, info as _n, runPromise as _t, GitHubApiError as a, format$1 as an, gen as at, NullOr as b, setSecret as bn, suspend as bt, InvalidMaxCommentLengthError as c, assignProperty as cn, logInfo as ct, NixDixError as d, memoize as dn, mapEager as dt, none as en, flatMap as et, NixPathInfoError as f, pipe as fn, mapError as ft, BooleanLiterals as g, getState as gn, provide as gt, Boolean$1 as h, getInput as hn, promise as ht, AttributeParseError as i, toJson as in, fromResult as it, makeFilter as j, __require as jn, isFailReason as jt, isPattern as k, __esmMin as kn, fromReasons as kt, MissingAttributesError as l, dual as ln, logWarning as lt, ArraySchema as m, error as mn, orElseSucceed as mt, removeWorktree as n, Prototype as nn, fnUntraced as nt, InvalidCommentStrategyError as o, isObject as on, isEffect as ot, NotPullRequestContextError as p, debug as pn, option as pt, catchCause as q, flatMap$3 as qt, ArtifactError as r, PipeInspectableProto as rn, forEach as rt, InvalidDirectoryError as s, isTagged as sn, logError as st, GitService as t, some as tn, flatMapEager as tt, NixBuildError as u, identity as un, map as ut, Literals as v, setFailed as vn, scoped as vt, String$1 as w, HttpClient as wn, try_ as wt, Number$1 as x, warning as xn, sync as xt, NonEmptyString as y, setOutput as yn, succeed$1 as yt, Transformation as z, isFailure as zt };
 
-//# sourceMappingURL=git-BBmxhVPn.js.map
+//# sourceMappingURL=git-DK2vyj9P.js.map
