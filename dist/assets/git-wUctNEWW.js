@@ -17832,23 +17832,9 @@ function getState(name) {
 * @since 2.0.0
 */
 var pipeArguments = (self, args) => {
-	switch (args.length) {
-		case 0: return self;
-		case 1: return args[0](self);
-		case 2: return args[1](args[0](self));
-		case 3: return args[2](args[1](args[0](self)));
-		case 4: return args[3](args[2](args[1](args[0](self))));
-		case 5: return args[4](args[3](args[2](args[1](args[0](self)))));
-		case 6: return args[5](args[4](args[3](args[2](args[1](args[0](self))))));
-		case 7: return args[6](args[5](args[4](args[3](args[2](args[1](args[0](self)))))));
-		case 8: return args[7](args[6](args[5](args[4](args[3](args[2](args[1](args[0](self))))))));
-		case 9: return args[8](args[7](args[6](args[5](args[4](args[3](args[2](args[1](args[0](self)))))))));
-		default: {
-			let ret = self;
-			for (let i = 0, len = args.length; i < len; i++) ret = args[i](ret);
-			return ret;
-		}
-	}
+	let ret = self;
+	for (let i = 0; i < args.length; i++) ret = args[i](ret);
+	return ret;
 };
 /**
 * Reusable prototype that implements `Pipeable.pipe`.
@@ -17949,9 +17935,6 @@ var Class$1 = /*#__PURE__*/ function() {
 * @since 2.0.0
 */
 var dual = function(arity, body) {
-	if (typeof arity === "function") return function() {
-		return arity(arguments) ? body.apply(this, arguments) : (self) => body(self, ...arguments);
-	};
 	switch (arity) {
 		case 0:
 		case 1: throw new RangeError(`Invalid arity ${arity}`);
@@ -17967,14 +17950,12 @@ var dual = function(arity, body) {
 				return body(self, a, b);
 			};
 		};
-		default: return function() {
-			if (arguments.length >= arity) return body.apply(this, arguments);
-			const args = arguments;
-			return function(self) {
-				return body(self, ...args);
-			};
-		};
 	}
+	return function() {
+		if (typeof arity === "function" ? arity(arguments) : arguments.length >= arity) return body.apply(this, arguments);
+		const args = Array.prototype.slice.call(arguments);
+		return (self) => body(self, ...args);
+	};
 };
 /**
 * Returns its input argument unchanged.
@@ -19628,9 +19609,9 @@ function safeGet(input, key) {
 */
 function formatJson(input, options) {
 	const ancestors = [];
-	const sources = /* @__PURE__ */ new WeakMap();
+	let sources;
 	return JSON.stringify(input, function(key, value) {
-		const original = Object.getOwnPropertyDescriptor(sources.get(this) ?? this, key)?.value;
+		const original = Object.getOwnPropertyDescriptor(sources?.get(this) ?? this, key)?.value;
 		const redacted = hasProperty$1(original, symbolRedactable) ? redact$2(original) : redact$2(value);
 		if (typeof redacted === "bigint") return format$1(redacted);
 		if (typeof redacted !== "object" || redacted === null) return redacted;
@@ -19645,13 +19626,15 @@ function formatJson(input, options) {
 		if (current !== redacted) ancestors.push(current);
 		if (!hasGetter(current) || isJsonPrimitiveWrapper(current)) return current;
 		const view = redactingView(current);
-		sources.set(view, current);
+		(sources ??= /* @__PURE__ */ new WeakMap()).set(view, current);
 		ancestors.push(view);
 		return view;
 	}, options?.space) ?? "null";
 }
+var lookupGetter = Object.prototype.__lookupGetter__;
 function hasGetter(object) {
-	for (const key of Object.getOwnPropertyNames(object)) if (Object.getOwnPropertyDescriptor(object, key)?.get !== void 0) return true;
+	const keys = Object.getOwnPropertyNames(object);
+	for (let i = 0; i < keys.length; i++) if ((lookupGetter !== void 0 ? lookupGetter.call(object, keys[i]) : Object.getOwnPropertyDescriptor(object, keys[i])?.get) !== void 0) return true;
 	return false;
 }
 function redactingView(object) {
@@ -20108,8 +20091,8 @@ var dedupeReasons = (self, that) => {
 var causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
 	if (self.reasons.length === 0) return that;
 	else if (that.reasons.length === 0) return self;
-	const newCause = new CauseImpl(dedupeReasons(self.reasons, that.reasons));
-	return equals$1(self, newCause) ? self : newCause;
+	const reasons = dedupeReasons(self.reasons, that.reasons);
+	return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i]) ? self : new CauseImpl(reasons);
 });
 /**
 * Appends the interrupts from `interrupts` that `self` does not contain yet.
@@ -20153,21 +20136,14 @@ var Die = class extends ReasonBase {
 /** @internal */
 var causeDie = (defect) => new CauseImpl([new Die(defect)]);
 /**
-* Context.ts imports this module, so it registers `makeUnsafe` here instead.
-*
-* @internal
-*/
-var contextMaker = {};
-/**
 * Data-first `causeAnnotate` taking a plain annotation map, so the fiber
 * runtime does not pull in `Function.dual` or wrap maps in a `Context`.
-* Only reasons with their own `annotate` method receive a `Context`.
 *
 * @internal
 */
-var causeAnnotateMap = (self, annotations, options, context) => {
+var causeAnnotateMap = (self, annotations, options) => {
 	if (annotations.size === 0) return self;
-	return new CauseImpl(self.reasons.map((f) => f.annotate === ReasonBase.prototype.annotate ? annotateReasonMap(f, annotations, options) : f.annotate(context ?? contextMaker.makeUnsafe(annotations), options)));
+	return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f, annotations, options)));
 };
 /** @internal */
 var isFailReason$1 = (self) => self._tag === "Fail";
@@ -20255,6 +20231,10 @@ var exitSucceed = /*#__PURE__*/ makeExit({
 var StackTraceKey = "effect/Cause/StackTrace";
 /** @internal */
 var InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
+var needsStackFrame = (cause) => {
+	for (let i = 0; i < cause.reasons.length; i++) if (!cause.reasons[i].annotations.has("effect/Cause/StackTrace")) return true;
+	return false;
+};
 /** @internal */
 var exitFailCause = /*#__PURE__*/ makeExit({
 	op: "Failure",
@@ -20262,7 +20242,7 @@ var exitFailCause = /*#__PURE__*/ makeExit({
 	[evaluate](fiber) {
 		let cause = this[args];
 		let annotated = false;
-		if (fiber.cache.stackFrame) {
+		if (fiber.cache.stackFrame && needsStackFrame(cause)) {
 			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
 			annotated = true;
 		}
@@ -20388,6 +20368,8 @@ var CurrentLogLevelKey = "effect/References/CurrentLogLevel";
 var MinimumLogLevelKey = "effect/References/MinimumLogLevel";
 /** @internal */
 var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
+/** @internal */
+var SupervisorKey = "effect/Supervisor";
 /**
 * Pre-register runtime keys so cache invalidation survives tree-shaking of
 * their service constructors. `fiberCached: true` registers additional keys.
@@ -20403,6 +20385,7 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 	MinimumLogLevelKey,
 	CurrentStackFrameKey,
 	FiberRuntimeMetricsKey,
+	SupervisorKey,
 	MaxOpsBeforeYieldKey,
 	PreventSchedulerYieldKey
 ]);
@@ -20456,7 +20439,7 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 * @category constructors
 * @since 2.0.0
 */
-var make$11 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
+var make$12 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
 // node_modules/effect/dist/internal/option.js
 /**
 * @since 2.0.0
@@ -20650,7 +20633,7 @@ var succeed$6 = (success) => new SuccessImpl(success);
 * @category constructors
 * @since 2.0.0
 */
-function make$10(compare) {
+function make$11(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
 /**
@@ -20681,7 +20664,7 @@ function make$10(compare) {
 * @category instances
 * @since 4.0.0
 */
-var String$5 = /*#__PURE__*/ make$10((self, that) => self < that ? -1 : 1);
+var String$5 = /*#__PURE__*/ make$11((self, that) => self < that ? -1 : 1);
 /**
 * Order instance for numbers that compares them numerically.
 *
@@ -20714,7 +20697,7 @@ var String$5 = /*#__PURE__*/ make$10((self, that) => self < that ? -1 : 1);
 * @category instances
 * @since 4.0.0
 */
-var Number$4 = /*#__PURE__*/ make$10((self, that) => {
+var Number$4 = /*#__PURE__*/ make$11((self, that) => {
 	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
 	if (globalThis.Number.isNaN(self)) return -1;
 	if (globalThis.Number.isNaN(that)) return 1;
@@ -20753,7 +20736,7 @@ var Number$4 = /*#__PURE__*/ make$10((self, that) => {
 * @category mapping
 * @since 2.0.0
 */
-var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$10((b1, b2) => self(f(b1), f(b2))));
+var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$11((b1, b2) => self(f(b1), f(b2))));
 /**
 * Checks whether one value is strictly greater than another according to the given order.
 *
@@ -21056,7 +21039,7 @@ var getOrUndefined$1 = /*#__PURE__*/ getOrElse(constUndefined);
 * @category mapping
 * @since 2.0.0
 */
-var map$6 = /*#__PURE__*/ dual(2, (self, f) => isNone(self) ? none() : some(f(self.value)));
+var map$5 = /*#__PURE__*/ dual(2, (self, f) => isNone(self) ? none() : some(f(self.value)));
 /**
 * Applies a function that returns an `Option` to the value of a `Some`,
 * flattening the result. Returns `None` if the input is `None`.
@@ -21194,7 +21177,7 @@ var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId 
 		return self;
 	},
 	context(self) {
-		return make$9(this, self);
+		return make$10(this, self);
 	},
 	use(f) {
 		return withFiber((fiber) => f(get(fiber.context, this)));
@@ -21208,7 +21191,7 @@ var TypeId$16 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
 	const self = Object.create(Proto$5);
-	self.cacheRoot = cacheRoot ?? self;
+	self.cacheRoot = cacheRoot ?? {};
 	self.base = base;
 	self.depth = 0;
 	self.maxDepth = maxDepth;
@@ -21216,7 +21199,7 @@ var makeFlat = (cacheRoot, base, maxDepth) => {
 };
 var makeOverlay = (cacheRoot, base, overlay, depth, maxDepth) => {
 	const self = Object.create(OverlayProto);
-	self.cacheRoot = cacheRoot ?? self;
+	self.cacheRoot = cacheRoot ?? {};
 	self.base = base;
 	self.overlay = overlay;
 	self.depth = depth;
@@ -21230,6 +21213,29 @@ var applyOverlays = (map, overlay) => {
 	applyOverlays(map, overlay.parent);
 	map.set(overlay.key, overlay.value);
 };
+var replaceOverlay = (overlay, key, value) => {
+	let target = overlay;
+	while (target !== void 0 && target.key !== key) target = target.parent;
+	if (target === void 0) return void 0;
+	const replaced = {
+		key,
+		value,
+		parent: target.parent
+	};
+	let head;
+	let tail;
+	for (let node = overlay; node !== target; node = node.parent) {
+		const copy = {
+			key: node.key,
+			value: node.value,
+			parent: replaced
+		};
+		if (tail === void 0) head = copy;
+		else tail.parent = copy;
+		tail = copy;
+	}
+	return head ?? replaced;
+};
 var flatten = (self) => {
 	if (self._flat) return self._flat;
 	if (!self.overlay) return self._flat = self.base;
@@ -21237,10 +21243,10 @@ var flatten = (self) => {
 	applyOverlays(map, self.overlay);
 	return self._flat = map;
 };
-var withFlat = (self, f) => {
-	const map = new Map(self.mapUnsafe);
-	f(map);
-	return makeFlat(void 0, map, self.maxDepth);
+var copyMap = (self) => {
+	const map = new Map(self._flat ?? self.base);
+	if (!self._flat) applyOverlays(map, self.overlay);
+	return map;
 };
 var notFound = /*#__PURE__*/ Symbol();
 var lookup = (self, key) => {
@@ -21270,10 +21276,11 @@ var overlayLookup = (self, key) => {
 *
 * **Details**
 *
-* `options.maxDepth` sets how many `add` calls are kept as overlays before the
-* context is rebased into a flat map (default `8`). Lower values make lookups
-* cheaper, higher values make additions to a large base cheaper. Invalid
-* values fall back to the default.
+* `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+* overlays before the context is rebased into a flat map (default `8`).
+* Re-adding an overlaid service replaces it and does not count toward the
+* limit. Lower values make lookups cheaper, higher values make additions to a
+* large base cheaper. Invalid values fall back to the default.
 *
 * Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
 * (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
@@ -21311,7 +21318,6 @@ var makeUnsafe$4 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
 };
-contextMaker.makeUnsafe = (mapUnsafe) => makeFlat(void 0, mapUnsafe, 8);
 var Proto$5 = {
 	get mapUnsafe() {
 		return this.base;
@@ -21416,7 +21422,7 @@ var isReference = (u) => !!u[ReferenceTypeId];
 * @category constructors
 * @since 2.0.0
 */
-var empty$1 = () => emptyContext;
+var empty$2 = () => emptyContext;
 var emptyContext = /*#__PURE__*/ makeUnsafe$4(/*#__PURE__*/ new Map());
 /**
 * Creates a new `Context` with a single service associated to the key.
@@ -21437,7 +21443,7 @@ var emptyContext = /*#__PURE__*/ makeUnsafe$4(/*#__PURE__*/ new Map());
 * @category constructors
 * @since 2.0.0
 */
-var make$9 = (key, service) => makeUnsafe$4(/* @__PURE__ */ new Map([[key.key, service]]));
+var make$10 = (key, service) => makeUnsafe$4(/* @__PURE__ */ new Map([[key.key, service]]));
 /**
 * Adds a service to a given `Context`.
 *
@@ -21486,9 +21492,10 @@ var add = /*#__PURE__*/ dual(3, (self, key, service) => addUnsafe(self, key.key,
 var addUnsafe = (self, key, service) => {
 	const impl = self;
 	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
+	const overlay = replaceOverlay(impl.overlay, key, service);
+	if (overlay !== void 0) return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth);
 	if (impl.depth >= impl.maxDepth) {
-		const map = new Map(impl._flat ?? impl.base);
-		if (!impl._flat) applyOverlays(map, impl.overlay);
+		const map = copyMap(impl);
 		map.set(key, service);
 		return makeFlat(cacheRoot, map, impl.maxDepth);
 	}
@@ -21577,8 +21584,10 @@ var getReferenceUnsafe = (self, ref) => {
 	const value = lookup(self, ref.key);
 	return value === notFound ? getDefaultValue(ref) : value;
 };
+var ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError";
 var serviceNotFoundError = (service) => {
-	const error = /* @__PURE__ */ new Error(`Service not found${service.key ? `: ${String(service.key)}` : ""}`);
+	const error = Object.assign(/* @__PURE__ */ new Error(`Service not found${service.key ? `: ${service.key}` : ""}`), { key: service.key });
+	Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId });
 	if (error.stack) {
 		const lines = error.stack.split("\n");
 		lines.splice(1, 3);
@@ -21597,6 +21606,11 @@ var serviceNotFoundError = (service) => {
 *
 * When both contexts contain the same service key, the service from `that`
 * overrides the service from `self`.
+*
+* The result shares the map underlying `self` when the overlays of `self` and
+* the services of `that` together have at most `maxDepth` distinct keys (see
+* {@link makeUnsafe}) and none of those keys is in that map. Otherwise `self`
+* is copied, so a replaced service is not kept alive.
 *
 * **Example** (Merging two contexts)
 *
@@ -21622,9 +21636,35 @@ var serviceNotFoundError = (service) => {
 * @since 2.0.0
 */
 var merge$1 = /*#__PURE__*/ dual(2, (self, that) => {
-	if (self.mapUnsafe.size === 0) return that;
-	if (that.mapUnsafe.size === 0) return self;
-	return withFlat(self, (map) => that.mapUnsafe.forEach((value, key) => map.set(key, value)));
+	const impl = self;
+	if (impl.overlay === void 0 && impl.base.size === 0) return that;
+	const right = that.mapUnsafe;
+	if (right.size === 0) return self;
+	let cacheRoot = isContext(impl.cacheRoot) ? void 0 : impl.cacheRoot;
+	right.forEach((_, key) => {
+		if (fiberCachedKeys.has(key)) cacheRoot = void 0;
+	});
+	if (right.size <= impl.maxDepth) {
+		const entries = /* @__PURE__ */ new Map();
+		applyOverlays(entries, impl.overlay);
+		right.forEach((value, key) => entries.set(key, value));
+		let overlay;
+		for (const [key, value] of entries) {
+			if (entries.size > impl.maxDepth || impl.base.has(key)) {
+				overlay = void 0;
+				break;
+			}
+			overlay = {
+				key,
+				value,
+				parent: overlay
+			};
+		}
+		if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, entries.size, impl.maxDepth);
+	}
+	const map = copyMap(impl);
+	right.forEach((value, key) => map.set(key, value));
+	return makeFlat(cacheRoot, map, impl.maxDepth);
 });
 /**
 * Merges any number of `Context`s into one.
@@ -21919,7 +21959,7 @@ var mapError$2 = /*#__PURE__*/ dual(2, (self, f) => isFailure(self) ? fail$4(f(s
 * @category mapping
 * @since 2.0.0
 */
-var map$5 = /*#__PURE__*/ dual(2, (self, f) => isSuccess$1(self) ? succeed$5(f(self.success)) : self);
+var map$4 = /*#__PURE__*/ dual(2, (self, f) => isSuccess$1(self) ? succeed$5(f(self.success)) : self);
 /**
 * Folds a `Result` into a single value by applying one of two functions.
 *
@@ -22130,7 +22170,7 @@ function isCanonicalArrayIndex(key) {
 * @category constructors
 * @since 2.0.0
 */
-var empty = () => [];
+var empty$1 = () => [];
 /**
 * Transforms each element using a function, returning a new array.
 *
@@ -22173,7 +22213,7 @@ var bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
 var bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
 var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
 var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
-var fromNanosNumber = (nanos) => make$8(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+var fromNanosNumber = (nanos) => make$9(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
 var nanosToUnit = (nanos, divisor) => {
 	const value = Number(nanos);
 	if (Number.isFinite(value)) return value / divisor;
@@ -22196,9 +22236,9 @@ var divideTiesAwayFromZero = (numerator, denominator) => {
 };
 var fromMillisString = (input, scale) => {
 	const millis = Number(input) * scale;
-	if (!Number.isFinite(millis)) return make$8(millis);
+	if (!Number.isFinite(millis)) return make$9(millis);
 	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
-	return make$8(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+	return make$9(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
 /**
@@ -22265,7 +22305,7 @@ var fromInputUnsafe = (input) => {
 				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
 				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
-				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$8(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$9(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
 			const obj = input;
 			let millis = 0;
@@ -22276,13 +22316,13 @@ var fromInputUnsafe = (input) => {
 			if (obj.seconds) millis += obj.seconds * 1e3;
 			if (obj.milliseconds) millis += obj.milliseconds;
 			if (!obj.microseconds && !obj.nanoseconds) {
-				if (!Number.isFinite(millis)) return make$8(millis);
+				if (!Number.isFinite(millis)) return make$9(millis);
 				const exact = sumObjectNanos(obj);
-				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$8(millis) : make$8(exact);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$9(millis) : make$9(exact);
 			}
 			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
 			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
-			return exact === void 0 ? fromNanosNumber(nanos) : make$8(exact);
+			return exact === void 0 ? fromNanosNumber(nanos) : make$9(exact);
 		}
 	}
 	return invalid$1(input);
@@ -22359,7 +22399,7 @@ var DurationProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var make$8 = (input) => {
+var make$9 = (input) => {
 	const duration = Object.create(DurationProto);
 	if (typeof input === "number") {
 		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
@@ -22411,7 +22451,7 @@ var isDuration = (u) => hasProperty(u, TypeId$15);
 * @category constructors
 * @since 2.0.0
 */
-var zero$1 = /*#__PURE__*/ make$8(0);
+var zero$1 = /*#__PURE__*/ make$9(0);
 /**
 * A Duration representing infinite time.
 *
@@ -22427,7 +22467,7 @@ var zero$1 = /*#__PURE__*/ make$8(0);
 * @category constructors
 * @since 2.0.0
 */
-var infinity = /*#__PURE__*/ make$8(1e400);
+var infinity = /*#__PURE__*/ make$9(1e400);
 /**
 * A Duration representing negative infinite time.
 *
@@ -22443,7 +22483,7 @@ var infinity = /*#__PURE__*/ make$8(1e400);
 * @category constructors
 * @since 4.0.0
 */
-var negativeInfinity = /*#__PURE__*/ make$8(-1e400);
+var negativeInfinity = /*#__PURE__*/ make$9(-1e400);
 /**
 * Creates a Duration from nanoseconds.
 *
@@ -22459,7 +22499,7 @@ var negativeInfinity = /*#__PURE__*/ make$8(-1e400);
 * @category constructors
 * @since 2.0.0
 */
-var nanos = (nanos) => make$8(nanos);
+var nanos = (nanos) => make$9(nanos);
 /**
 * Creates a Duration from milliseconds.
 *
@@ -22475,7 +22515,7 @@ var nanos = (nanos) => make$8(nanos);
 * @category constructors
 * @since 2.0.0
 */
-var millis = (millis) => make$8(millis);
+var millis = (millis) => make$9(millis);
 /**
 * Converts a Duration to milliseconds.
 *
@@ -22650,10 +22690,28 @@ var setMicrotask = (f) => {
 		cancelled = true;
 	};
 };
-var setTimer = "setImmediate" in globalThis ? (f) => {
+var postTask = (scheduler, f) => {
+	let cancelled = false;
+	scheduler.postTask(() => {
+		if (cancelled) return;
+		try {
+			f();
+		} catch (error) {
+			setTimeout(() => {
+				throw error;
+			}, 0);
+		}
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+var setTimer = typeof globalThis.setImmediate === "function" ? (f) => {
 	const timer = globalThis.setImmediate(f);
 	return () => globalThis.clearImmediate(timer);
 } : (f) => {
+	const scheduler = globalThis.scheduler;
+	if (typeof scheduler?.postTask === "function") return postTask(scheduler, f);
 	const timer = setTimeout(f, 0);
 	return () => clearTimeout(timer);
 };
@@ -22662,27 +22720,6 @@ var setImmediate$1 = (f) => {
 		return setTimer(f);
 	} catch {
 		return setMicrotask(f);
-	}
-};
-var PriorityBuckets = class {
-	buckets = [];
-	scheduleTask(task, priority) {
-		const buckets = this.buckets;
-		const len = buckets.length;
-		let bucket;
-		let index = 0;
-		for (; index < len; index++) {
-			if (buckets[index][0] > priority) break;
-			bucket = buckets[index];
-		}
-		if (bucket && bucket[0] === priority) bucket[1].push(task);
-		else if (index === len) buckets.push([priority, [task]]);
-		else buckets.splice(index, 0, [priority, [task]]);
-	}
-	drain() {
-		const buckets = this.buckets;
-		this.buckets = [];
-		return buckets;
 	}
 };
 /**
@@ -22749,18 +22786,23 @@ var MixedScheduler = class {
 	}
 };
 var MixedSchedulerDispatcher = class {
-	tasks = /*#__PURE__*/ new PriorityBuckets();
+	buckets = [];
 	running = void 0;
 	setImmediate;
-	constructor(setImmediateFn = setImmediate$1) {
+	constructor(setImmediateFn) {
 		this.setImmediate = setImmediateFn;
 	}
 	/**
 	* @since 2.0.0
 	*/
 	scheduleTask(task, priority) {
-		this.tasks.scheduleTask(task, priority);
-		if (this.running === void 0) this.running = this.setImmediate(this.afterScheduled);
+		const buckets = this.buckets;
+		let index = 0;
+		while (index < buckets.length && buckets[index][0] < priority) index++;
+		if (index === buckets.length) buckets.push([priority, [task]]);
+		else if (buckets[index][0] === priority) buckets[index][1].push(task);
+		else buckets.splice(index, 0, [priority, [task]]);
+		this.running ??= this.setImmediate(this.afterScheduled);
 	}
 	/**
 	* @since 2.0.0
@@ -22773,7 +22815,8 @@ var MixedSchedulerDispatcher = class {
 	* @since 2.0.0
 	*/
 	runTasks() {
-		const buckets = this.tasks.drain();
+		const buckets = this.buckets;
+		this.buckets = [];
 		for (let i = 0; i < buckets.length; i++) {
 			const toRun = buckets[i][1];
 			for (let j = 0; j < toRun.length; j++) toRun[j]();
@@ -22783,11 +22826,9 @@ var MixedSchedulerDispatcher = class {
 	* @since 2.0.0
 	*/
 	flush() {
-		while (this.tasks.buckets.length > 0) {
-			if (this.running !== void 0) {
-				this.running();
-				this.running = void 0;
-			}
+		while (this.buckets.length > 0) {
+			this.running?.();
+			this.running = void 0;
 			this.runTasks();
 		}
 	}
@@ -23059,7 +23100,7 @@ var captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncRes
 var getCurrentFiber = () => globalThis[currentFiberTypeId];
 /** @internal */
 var FiberImpl = class {
-	constructor(context, interruptible = true) {
+	constructor(context, interruptible = true, parent) {
 		this.setContext(context);
 		this.id = ++nextFiberId;
 		this.currentOpCount = 0;
@@ -23076,6 +23117,8 @@ var FiberImpl = class {
 		this._parent = void 0;
 		this._asyncContext = void 0;
 		this.cache.runtimeMetrics?.recordFiberStart(this.context);
+		this.supervisor = this.cache.supervisor;
+		this.supervisor?.onStart(this, parent);
 	}
 	get [FiberTypeId]() {
 		return fiberVariance;
@@ -23118,11 +23161,18 @@ var FiberImpl = class {
 		else if (this._asyncContext !== void 0) {
 			const asyncContext = this._asyncContext;
 			this._asyncContext = void 0;
+			let entered = false;
 			try {
-				return asyncContext.runInAsyncScope(this.evaluate, this, effect);
+				return asyncContext.runInAsyncScope(() => {
+					entered = true;
+					return this.evaluate(effect);
+				});
+			} catch (error) {
+				if (entered) throw error;
 			} finally {
 				asyncContext.emitDestroy();
 			}
+			return this.evaluate(effect);
 		} else if (this._yielded !== void 0) {
 			const yielded = this._yielded;
 			this._yielded = void 0;
@@ -23139,19 +23189,19 @@ var FiberImpl = class {
 			return this.evaluate(interruptChildren);
 		}
 		this._exit = exit;
-		this.cache.runtimeMetrics?.recordFiberEnd(this.context, this._exit);
+		this.cache.runtimeMetrics?.recordFiberEnd(this.context, exit);
 		if (this._parent) {
 			this._parent._children?.delete(this);
 			this._parent = void 0;
 		}
+		this.supervisor?.onEnd(this, exit);
 		if (this._observers !== void 0) {
 			const observers = this._observers;
 			this._observers = void 0;
 			for (let i = 0; i < observers.length; i++) observers[i](exit);
 		}
-		this._stack.length = 0;
 		this._children = void 0;
-		this.context = empty$1();
+		this.context = empty$2();
 		const cache = this.cache;
 		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
 			...cache,
@@ -23198,7 +23248,10 @@ var FiberImpl = class {
 					return Yield;
 				}
 			} catch (error) {
-				if (!hasProperty$1(current, "~effect/Effect/evaluate")) return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				if (!hasProperty$1(current, "~effect/Effect/evaluate")) {
+					this._stack.length = 0;
+					return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				}
 				current = exitDie(error);
 			}
 		} finally {
@@ -23234,9 +23287,9 @@ var FiberImpl = class {
 		this._yielded = value;
 		return Yield;
 	}
-	yieldNow(effect, priority = 0, automatic = false) {
+	yieldNow(effect, priority = 0, automatic = false, dispatcher = this.currentDispatcher) {
 		let resumed = false;
-		this.currentDispatcher.scheduleTask(() => {
+		dispatcher.scheduleTask(() => {
 			if (resumed) return;
 			this._autoYielded = automatic;
 			this.evaluate(effect);
@@ -23256,7 +23309,7 @@ var FiberImpl = class {
 		this.context = context;
 		if (previous !== void 0 && hasSameCache(previous, context)) return;
 		const root = context.cacheRoot;
-		const cache = root._fiberCache ??= makeFiberContextCache(context);
+		const cache = root._fiberCache ??= deriveFiberContextCache(previous, context) ?? makeFiberContextCache(context);
 		if (this.cache?.scheduler !== cache.scheduler) this._dispatcher = void 0;
 		this.cache = cache;
 	}
@@ -23264,6 +23317,19 @@ var FiberImpl = class {
 		const span = this.cache.span;
 		return span?._tag === "Span" ? span : void 0;
 	}
+};
+var deriveFiberContextCache = (previous, context) => {
+	const overlay = context.overlay;
+	const cache = previous?.cacheRoot._fiberCache;
+	if (cache === void 0 || overlay === void 0 || overlay.parent !== previous.overlay || context.base !== previous.base) return;
+	if (overlay.key === "effect/Tracer/ParentSpan") return {
+		...cache,
+		span: overlay.value
+	};
+	if (overlay.key === "effect/References/CurrentStackFrame") return {
+		...cache,
+		stackFrame: overlay.value
+	};
 };
 var makeFiberContextCache = (context) => {
 	const get = (key) => getOrUndefinedUnsafe(context, key);
@@ -23278,6 +23344,7 @@ var makeFiberContextCache = (context) => {
 		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
 		stackFrame: get(CurrentStackFrameKey),
 		runtimeMetrics: get(FiberRuntimeMetricsKey),
+		supervisor: get(SupervisorKey),
 		maxOpsBeforeYield: get("effect/Scheduler/MaxOpsBeforeYield") ?? 2048,
 		preventYield: get("effect/Scheduler/PreventSchedulerYield") ?? false
 	};
@@ -23299,33 +23366,34 @@ var fiberStackAnnotations = (fiber) => {
 	return makeUnsafe$4(annotations);
 };
 /** @internal */
-var fiberAwaitAll = (self) => callback((resume) => {
-	const iter = self[Symbol.iterator]();
-	const exits = [];
-	let cancel = void 0;
-	function loop() {
-		let result = iter.next();
-		while (!result.done) {
-			if (result.value._exit) {
-				exits.push(result.value._exit);
-				result = iter.next();
-				continue;
+var fiberAwaitAll = (self) => suspend$1(() => {
+	const fibers = Array.from(self);
+	return callbackNoSignal((resume) => {
+		const exits = [];
+		let cancel = void 0;
+		function loop() {
+			while (exits.length < fibers.length) {
+				const fiber = fibers[exits.length];
+				if (fiber._exit) {
+					exits.push(fiber._exit);
+					continue;
+				}
+				cancel = fiber.addObserver((exit) => {
+					exits.push(exit);
+					loop();
+				});
+				return;
 			}
-			cancel = result.value.addObserver((exit) => {
-				exits.push(exit);
-				loop();
-			});
-			return;
+			resume(succeed$4(exits));
 		}
-		resume(succeed$4(exits));
-	}
-	loop();
-	return sync$1(() => cancel?.());
+		loop();
+		return sync$1(() => cancel?.());
+	}, fibers);
 });
 /** @internal */
 var fiberInterruptAll = (fibers) => withFiber((parent) => {
 	const annotations = fiberStackAnnotations(parent);
-	let fiberArr = empty();
+	let fiberArr = empty$1();
 	for (const fiber of fibers) {
 		fiber.interruptUnsafe(parent.id, annotations);
 		fiberArr.push(fiber);
@@ -23422,25 +23490,27 @@ var callbackOptions = /*#__PURE__*/ function() {
 			}, controller?.signal);
 			if (yielded !== false) return yielded;
 			yielded = true;
+			fiber.supervisor?.onBlock(fiber, this.blockedOn);
 			fiber.yieldWith(() => {
 				resumed = true;
+				fiber.supervisor?.onUnblock(fiber);
 			});
-			if (controller === void 0 && onCancel === void 0) return Yield;
-			fiber._stack.push(asyncFinalizer(() => {
-				resumed = true;
-				controller?.abort();
+			const cancel = controller === void 0 ? onCancel : suspend$1(() => {
+				controller.abort();
 				return onCancel ?? exitVoid;
-			}));
+			});
+			if (cancel !== void 0) fiber._stack.push(asyncFinalizer(cancel));
 			return Yield;
 		}
 	});
-	const AsyncImpl = function(register, withSignal) {
+	const AsyncImpl = function(register, withSignal, blockedOn) {
 		this.register = register;
 		this.withSignal = withSignal;
+		this.blockedOn = blockedOn;
 	};
 	AsyncImpl.prototype = Proto;
-	return function(register, withSignal) {
-		return new AsyncImpl(register, withSignal);
+	return function(register, withSignal, blockedOn) {
+		return new AsyncImpl(register, withSignal, blockedOn);
 	};
 }();
 var asyncFinalizer = /*#__PURE__*/ makePrimitive({
@@ -23452,13 +23522,25 @@ var asyncFinalizer = /*#__PURE__*/ makePrimitive({
 		}
 	},
 	[contE](cause, _fiber) {
-		return hasInterrupts(cause) ? flatMap$1(combineFinalizerCause(exitFailCause(cause), this[args]()), () => failCause$2(cause)) : failCause$2(cause);
+		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$2(cause)) : failCause$2(cause);
 	}
 });
 /** @internal */
-var callback = (register) => callbackOptions(register, register.length >= 2);
+var callback = (register, options) => callbackOptions(register, register.length >= 2, options?.blockedOn);
+/**
+* `callback` for a register that never reads the AbortSignal. Internal waits
+* use it because reading `length` from a fresh closure, as `callback` does to
+* decide whether to create a signal, is slow in JavaScriptCore.
+*
+* @internal
+*/
+var callbackNoSignal = (register, blockedOn) => callbackOptions(register, false, blockedOn);
 /** @internal */
-var never = /*#__PURE__*/ callback(constVoid);
+var never = /*#__PURE__*/ (() => {
+	const self = /*#__PURE__*/ callback(constVoid);
+	self.blockedOn = self;
+	return self;
+})();
 /** @internal */
 var gen$1 = (...args) => {
 	if (args.length === 1) {
@@ -23474,9 +23556,9 @@ var fnUntraced$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	const fn = pipeables.length === 0 ? function() {
 		return suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
-	} : function() {
-		let effect = suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
-		for (let i = 0; i < pipeables.length; i++) effect = pipeables[i](effect, ...arguments);
+	} : function(...args) {
+		let effect = suspend$1(() => fromIteratorUnsafe(body.apply(this, args)));
+		for (let i = 0; i < pipeables.length; i++) effect = pipeables[i](effect, ...args);
 		return effect;
 	};
 	return defineFunctionLength(body.length, fn);
@@ -23490,9 +23572,9 @@ var fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
 		return fromIteratorEagerUnsafe(() => body.apply(this, arguments));
-	} : function() {
-		let effect = fromIteratorEagerUnsafe(() => body.apply(this, arguments));
-		for (const pipeable of pipeables) effect = pipeable(effect, ...arguments);
+	} : function(...args) {
+		let effect = fromIteratorEagerUnsafe(() => body.apply(this, args));
+		for (const pipeable of pipeables) effect = pipeable(effect, ...args);
 		return effect;
 	});
 };
@@ -23529,7 +23611,7 @@ var fromIteratorUnsafe = /*#__PURE__*/ function() {
 			const iter = this.iterator;
 			while (true) {
 				const state = iter.next(value);
-				if (state.done) return succeed$4(state.value);
+				if (state.done) return fiber.succeedWith(state.value);
 				if (!effectIsExit(state.value)) {
 					fiber._stack.push(this);
 					return state.value;
@@ -23671,13 +23753,17 @@ var provideContext = /*#__PURE__*/ dual(2, (self, context) => {
 	return updateContext$1(self, merge$1(context));
 });
 /** @internal */
-var provideService = function() {
-	if (arguments.length === 1) return dual(2, (self, impl) => provideServiceImpl(self, arguments[0], impl));
-	return dual(3, (self, service, impl) => provideServiceImpl(self, service, impl)).apply(this, arguments);
+var provideService = function(first, second, third) {
+	switch (arguments.length) {
+		case 1: return dual(2, (self, implementation) => provideServiceImpl(self, first, implementation));
+		case 2: return (self) => provideServiceImpl(self, first, second);
+	}
+	return provideServiceImpl(first, second, third);
 };
 var provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
 /** @internal */
-var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => new OnFailureImpl(self, f.length !== 1 ? (cause) => f(cause) : f));
+var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
 var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
 	op: "OnFailure",
 	[evaluate]: evaluateCont
@@ -23688,14 +23774,14 @@ var OnFailureImpl = function(self, f) {
 };
 OnFailureImpl.prototype = OnFailureProto;
 /** @internal */
-var catchCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCause$1(self, (cause) => {
+var catchCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
 	const eb = filter(cause);
 	return isFailure(eb) ? failCause$2(eb.failure) : f(eb.success, cause);
 }));
 /** @internal */
 var catch_$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseFilter(self, findRecoverableError, (e) => f(e)));
 /** @internal */
-var tapCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCause$1(self, (cause) => {
+var tapCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
 	const result = filter(cause);
 	if (isFailure(result)) return failCause$2(cause);
 	return andThen(f(result.success, cause), failCause$2(cause));
@@ -23703,14 +23789,14 @@ var tapCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCause$1(sel
 /** @internal */
 var tapError$1 = /*#__PURE__*/ dual(2, (self, f) => tapCauseFilter(self, findError, (e) => f(e)));
 /** @internal */
-var catchIf = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, predicate, f, orElse) => catchCause$1(self, (cause) => {
+var catchIf = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, predicate, f, orElse) => catchCauseUnary(self, (cause) => {
 	const error = findRecoverableError(cause);
 	if (isFailure(error)) return failCause$2(error.failure);
 	if (!predicate(error.success)) return orElse ? orElse(error.success) : failCause$2(cause);
 	return f(error.success);
 }));
 /** @internal */
-var catchFilter = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, filter, f, orElse) => catchCause$1(self, (cause) => {
+var catchFilter = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, filter, f, orElse) => catchCauseUnary(self, (cause) => {
 	const error = findRecoverableError(cause);
 	if (isFailure(error)) return failCause$2(error.failure);
 	const result = filter(error.success);
@@ -23730,7 +23816,7 @@ var catchTags$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, cases
 	}, (e) => cases[e["_tag"]](e), orElse);
 });
 /** @internal */
-var mapError$1 = /*#__PURE__*/ dual(2, (self, f) => catchCause$1(self, (cause) => failCause$2(causeMap(cause, f))));
+var mapError$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, (cause) => failCause$2(causeMap(cause, f))));
 /** @internal */
 var mapBoth = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
 	onFailure: (cause) => failCause$2(causeMap(cause, options.onFailure)),
@@ -23872,7 +23958,7 @@ var runFinalizer = (finalizer, exit_) => {
 		return exitDie(defect);
 	}
 };
-var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCause$1(finalizer, (cause) => failCause$2(causeElectDefects(causeCombine(exit_.cause, cause))));
+var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$2(causeElectDefects(causeCombine(exit_.cause, cause))));
 var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced$1(function* (self, finalizers, exit_) {
 	let exits = [];
 	const fibers = [];
@@ -23985,7 +24071,7 @@ var OnExitImpl = /*#__PURE__*/ function() {
 			} catch (defect) {
 				eff = exitDie(defect);
 			}
-			return eff ? flatMap$1(eff, (_) => exit) : exit;
+			return eff ? new ContImpl(eff, returnPayload, exit) : exit;
 		},
 		[contE](cause, _, exit) {
 			exit ??= exitFailCause(cause);
@@ -23995,7 +24081,7 @@ var OnExitImpl = /*#__PURE__*/ function() {
 			} catch (defect) {
 				eff = exitDie(defect);
 			}
-			return eff ? flatMap$1(combineFinalizerCause(exit, eff), (_) => exit) : exit;
+			return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit;
 		}
 	});
 	const OnExitImpl = function(effect, onExit, interruptible) {
@@ -24064,13 +24150,27 @@ var uninterruptibleMask = (f) => withFiber((fiber) => {
 });
 /** @internal */
 var all$1 = (arg, options) => {
-	if (isIterable(arg)) return options?.mode === "result" ? forEach$1(arg, result, options) : forEach$1(arg, identity, options);
+	if (isIterable(arg)) return forEach$1(arg, options?.mode === "result" ? result : identity, options);
 	const fields = arg;
-	if (options?.discard) {
-		const effects = ownEnumerableKeys(fields).map((key) => fields[key]);
-		return options.mode === "result" ? forEach$1(effects, result, options) : forEach$1(effects, identity, options);
-	}
-	return suspend$1(() => map$2(forEach$1(ownEnumerableKeys(fields).map((key) => [key, fields[key]]), ([key, effect]) => map$2(options?.mode === "result" ? result(effect) : effect, (value) => [key, value]), { concurrency: options?.concurrency }), Object.fromEntries));
+	if (options?.discard) return forEach$1(ownEnumerableKeys(fields).map((key) => fields[key]), options.mode === "result" ? result : identity, options);
+	const f = (effect) => options?.mode === "result" ? result(effect) : effect;
+	return suspend$1(() => {
+		const keys = ownEnumerableKeys(fields);
+		return map$2(forEach$1(keys.map((key) => fields[key]), f, { concurrency: options?.concurrency }), (values) => {
+			const out = {};
+			for (let i = 0; i < keys.length; i++) {
+				const key = keys[i];
+				if (key in out) Object.defineProperty(out, key, {
+					value: values[i],
+					writable: true,
+					enumerable: true,
+					configurable: true
+				});
+				else out[key] = values[i];
+			}
+			return out;
+		});
+	});
 };
 /** @internal */
 var whileLoop = /*#__PURE__*/ makePrimitive({
@@ -24105,20 +24205,39 @@ var forEach$1 = /*#__PURE__*/ dual((args) => typeof args[1] === "function", (ite
 	}, items, { concurrency });
 	return eff ? as$1(eff, out) : succeed$4(out);
 }));
-var forEachSequential = (iterable, f, options) => suspend$1(() => {
+var arrayValues = Array.prototype[Symbol.iterator];
+var noArgs = [];
+var forEachSequential = (iterable, f, options) => {
 	const out = options?.discard ? void 0 : [];
-	const iterator = iterable[Symbol.iterator]();
-	let state = iterator.next();
+	const iterate = iterable[Symbol.iterator];
 	let index = 0;
-	return as$1(whileLoop({
-		while: () => !state.done,
-		body: () => f(state.value, index++),
-		step: (b) => {
-			if (out) out.push(b);
-			state = iterator.next();
-		}
-	}), out);
-});
+	let loop;
+	if (iterate === arrayValues && Array.isArray(iterable)) {
+		const items = iterable;
+		let length = Math.trunc(items.length);
+		if (!(length > 0)) return out ? succeed$4(out) : void_$2;
+		loop = whileLoop({
+			while: () => index < length,
+			body: () => f(items[index], index++),
+			step: (b) => {
+				if (out) out.push(b);
+				length = Math.trunc(items.length);
+			}
+		});
+	} else {
+		const iterator = Reflect.apply(iterate, iterable, noArgs);
+		let state = iterator.next();
+		loop = whileLoop({
+			while: () => !state.done,
+			body: () => f(state.value, index++),
+			step: (b) => {
+				if (out) out.push(b);
+				state = iterator.next();
+			}
+		});
+	}
+	return out ? as$1(loop, out) : loop;
+};
 /** @internal */
 var resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
 /** @internal */
@@ -24164,24 +24283,25 @@ var iterateConcurrentImpl = (options) => {
 				if (effectIsExit(eff)) {
 					terminal = step(state, item, eff, index);
 					if (terminal) break;
-				} else if (!parentFiber) return callback((cb) => {
-					parentFiber = getCurrentFiber();
+				} else if (!parentFiber) {
 					fibers = /* @__PURE__ */ new Set();
-					effect = eff;
-					resume = cb;
-					let result;
-					try {
-						result = go();
-					} catch (error) {
-						return cb(failDefect(error));
-					}
-					if (result) return cb(result);
-					return suspend$1(() => {
-						terminal ??= exitVoid;
-						return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$2, () => terminal?._tag === "Failure" ? terminal : void_$2);
-					});
-				});
-				else {
+					return callbackNoSignal((cb) => {
+						parentFiber = getCurrentFiber();
+						effect = eff;
+						resume = cb;
+						let result;
+						try {
+							result = go();
+						} catch (error) {
+							return cb(failDefect(error));
+						}
+						if (result) return cb(result);
+						return suspend$1(() => {
+							terminal ??= exitVoid;
+							return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$2, () => terminal?._tag === "Failure" ? terminal : void_$2);
+						});
+					}, fibers);
+				} else {
 					effect = void 0;
 					const fiber = forkUnsafe$1(parentFiber, eff, true, true, "inherit");
 					if (fiber._exit) {
@@ -24254,7 +24374,7 @@ var forEachConcurrent = /*#__PURE__*/ iterateConcurrentImpl({
 var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
 	const parentRuntime = parent;
 	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
-	const child = new FiberImpl(parentRuntime.context, interruptible);
+	const child = new FiberImpl(parentRuntime.context, interruptible, parentRuntime);
 	if (!daemon) {
 		parentRuntime.children().add(child);
 		child._parent = parentRuntime;
@@ -24262,14 +24382,7 @@ var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterru
 	if (immediate) child.evaluate(effect);
 	else {
 		child._asyncContext = captureAsyncContext();
-		let resumed = false;
-		child.yieldWith(() => {
-			resumed = true;
-		});
-		parentRuntime.currentDispatcher.scheduleTask(() => {
-			if (resumed) return;
-			child.evaluate(effect);
-		}, 0);
+		child.yieldNow(effect, 0, false, parentRuntime.currentDispatcher);
 	}
 	return child;
 };
@@ -24311,7 +24424,7 @@ var runPromiseWith = (context) => {
 	});
 };
 /** @internal */
-var runPromise$1 = /*#__PURE__*/ runPromiseWith(/*#__PURE__*/ empty$1());
+var runPromise$1 = /*#__PURE__*/ runPromiseWith(/*#__PURE__*/ empty$2());
 /** @internal */
 var runSyncExitWith = (context) => {
 	const runFork = runForkWith(context);
@@ -24324,7 +24437,7 @@ var runSyncExitWith = (context) => {
 	};
 };
 /** @internal */
-var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$1());
+var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$2());
 /** @internal */
 var ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
 var MAX_TIMER_MILLIS = 2 ** 31 - 1;
@@ -24347,7 +24460,7 @@ var ClockImpl = class {
 	sleepMillis(millis) {
 		if (millis <= 0) return yieldNow;
 		else if (!Number.isFinite(millis)) return never;
-		return callback((resume) => {
+		return callbackNoSignal((resume) => {
 			const continuation = millis > MAX_TIMER_MILLIS ? this.sleepMillis(millis - MAX_TIMER_MILLIS) : void_$2;
 			const handle = setTimeout(() => resume(continuation), Math.min(millis, MAX_TIMER_MILLIS));
 			return sync$1(() => clearTimeout(handle));
@@ -24950,7 +25063,7 @@ DeferredImpl.prototype = DeferredProto;
 * @since 4.0.0
 */
 var makeUnsafe$3 = () => new DeferredImpl();
-var _await = (self) => callback((resume) => {
+var _await = (self) => callbackNoSignal((resume) => {
 	if (self.effect) return resume(self.effect);
 	self.resumes ??= [];
 	self.resumes.push(resume);
@@ -24960,7 +25073,7 @@ var _await = (self) => callback((resume) => {
 		const index = resumes.indexOf(resume);
 		if (index >= 0) resumes.splice(index, 1);
 	});
-});
+}, self);
 /**
 * Attempts to complete the `Deferred` synchronously with the specified
 * completion effect.
@@ -25286,8 +25399,10 @@ var MemoMapImpl = class {
 		return MemoMapTypeId;
 	}
 	parent;
-	constructor(parent) {
+	fresh;
+	constructor(parent, fresh) {
 		this.parent = parent;
+		this.fresh = fresh;
 	}
 	map = /*#__PURE__*/ new Map();
 	get(layer, scope) {
@@ -25296,6 +25411,7 @@ var MemoMapImpl = class {
 			memoMapObserve(local, scope);
 			return local.deferred.effect ?? _await(local.deferred);
 		}
+		if (this.fresh?.has(layer)) return void 0;
 		return this.parent?.get(layer, scope);
 	}
 	getOrElseMemoize(layer, scope, build) {
@@ -25360,6 +25476,12 @@ var makeMemoMapUnsafe = () => new MemoMapImpl();
 * builds should see parent memoized layers without writing newly built layers
 * back to the parent.
 *
+* **Details**
+*
+* Layers listed in the `fresh` option (since 4.2.0) are never looked up in the
+* parent. Each is built again the first time the child uses it, then memoized
+* in the child.
+*
 * @see {@link forkMemoMap} for allocating the child memo map inside `Effect`
 * @see {@link makeMemoMapUnsafe} for creating a root memo map without a parent
 *
@@ -25367,7 +25489,7 @@ var makeMemoMapUnsafe = () => new MemoMapImpl();
 * @category constructors
 * @since 4.0.0
 */
-var forkMemoMapUnsafe = (parent) => new MemoMapImpl(parent);
+var forkMemoMapUnsafe = (parent, options) => new MemoMapImpl(parent, options?.fresh ? new Set(options.fresh) : void 0);
 /**
 * Context service for the current `MemoMap` used in layer construction.
 *
@@ -25388,9 +25510,9 @@ var forkMemoMapUnsafe = (parent) => new MemoMapImpl(parent);
 * @since 3.13.0
 */
 var CurrentMemoMap = class CurrentMemoMap extends (/*#__PURE__*/ Service()("effect/Layer/CurrentMemoMap")) {
-	static forkOrCreate(self) {
+	static forkOrCreate(self, options) {
 		const current = getOrUndefined(self, CurrentMemoMap);
-		return current ? forkMemoMapUnsafe(current) : makeMemoMapUnsafe();
+		return current ? forkMemoMapUnsafe(current, options) : makeMemoMapUnsafe();
 	}
 };
 /**
@@ -25535,8 +25657,8 @@ var buildWithScope = /*#__PURE__*/ dual(2, (self, scope) => withFiber((fiber) =>
 * @since 2.0.0
 */
 var succeed$2 = function() {
-	if (arguments.length === 1) return (resource) => succeedContext(make$9(arguments[0], resource));
-	return succeedContext(make$9(arguments[0], arguments[1]));
+	if (arguments.length === 1) return (resource) => succeedContext(make$10(arguments[0], resource));
+	return succeedContext(make$10(arguments[0], arguments[1]));
 };
 /**
 * Constructs a layer that provides all services in an already available
@@ -25630,7 +25752,7 @@ var effect = function() {
 	if (arguments.length === 1) return (effect) => effectImpl(arguments[0], effect);
 	return effectImpl(arguments[0], arguments[1]);
 };
-var effectImpl = (service, effect) => effectContext(map$2(effect, (value) => make$9(service, value)));
+var effectImpl = (service, effect) => effectContext(map$2(effect, (value) => make$10(service, value)));
 /**
 * Constructs a layer from an effect that produces all services in a `Context`.
 *
@@ -27996,7 +28118,7 @@ var isBigDecimal = (u) => hasProperty(u, TypeId$11);
 * @category constructors
 * @since 2.0.0
 */
-var make$6 = (value, scale) => {
+var make$7 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
 	o.value = value;
@@ -28004,7 +28126,7 @@ var make$6 = (value, scale) => {
 	return o;
 };
 var makeNormalized = (value, scale) => {
-	const o = make$6(value, scale);
+	const o = make$7(value, scale);
 	o.normalized = o;
 	return o;
 };
@@ -28354,7 +28476,7 @@ var value = value$1;
 * @category instances
 * @since 4.0.0
 */
-var makeEquivalence = (isEquivalent) => make$11((x, y) => isEquivalent(value(x), value(y)));
+var makeEquivalence = (isEquivalent) => make$12((x, y) => isEquivalent(value(x), value(y)));
 BaseProto.toString, BaseProto[NodeInspectSymbol];
 ({ ...PipeInspectableProto });
 // node_modules/effect/dist/internal/schema/annotations.js
@@ -29835,6 +29957,7 @@ var Arrays = class extends ASTNodeImpl {
 		const ast = this;
 		let elements;
 		let rest;
+		let itemRefinement;
 		const elementLen = ast.elements.length;
 		const tailLen = Math.max(0, ast.rest.length - 1);
 		function getParser(tailThreshold, index) {
@@ -29846,30 +29969,40 @@ var Arrays = class extends ASTNodeImpl {
 			const { input, len, options } = state;
 			if (ast.rest.length === 0 && len > elementLen) for (let i = elementLen; i < len; i++) {
 				const unexpected = new UnexpectedKey(ast, input[i], options);
-				const issue = new Pointer([i], unexpected);
-				if (options.errors === "all") {
-					if (state.issues) state.issues.push(issue);
-					else state.issues = [issue];
-				} else return fail$1(new Composite(ast, [issue], input, options));
+				const failure = addIssue(state, ast, new Pointer([i], unexpected));
+				if (failure) return failure;
 			}
 			if (state.issues) return fail$1(new Composite(ast, state.issues, input, options));
 			return succeed(state.output);
 		};
 		const parse = (input, options) => {
 			const len = input.length;
+			const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
+			const output = [];
+			const refinement = concurrency === 1 ? itemRefinement : void 0;
+			let start = 0;
+			let item;
+			if (refinement !== void 0) {
+				while (start < len && refinement(item = input[start])) output[start++] = item;
+				if (start === len) return succeed(output);
+			}
 			const state = {
 				ast,
 				getParser,
 				input,
 				len,
 				tailThreshold: Math.max(elementLen, len - tailLen),
-				output: [],
+				output,
 				issues: void 0,
 				options
 			};
+			if (refinement !== void 0) {
+				const exit = rest[0].parser(item, options);
+				const terminal = stepArray(state, item, exit, start++);
+				if (terminal) return terminal;
+			}
 			const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen);
-			const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
-			const eff = concurrency === 1 ? parseArray(state, input, 0, end) : parseArrayConcurrent(state, input, {
+			const eff = concurrency === 1 ? parseArray(state, input, start, end) : parseArrayConcurrent(state, input, {
 				concurrency,
 				end
 			});
@@ -29895,6 +30028,7 @@ var Arrays = class extends ASTNodeImpl {
 						ast,
 						parser: compileField(ast)
 					}));
+					if (elementLen === 0 && rest.length === 1) itemRefinement = refinements.get(rest[0].parser);
 				}
 				return parse(input, options);
 			} catch (error) {
@@ -29925,11 +30059,7 @@ function stepArray(s, item, exit, i) {
 	else {
 		const p = s.getParser(s.tailThreshold, i);
 		if (isOptional(p.ast)) return;
-		const issue = new Pointer([i], new MissingKey(p.ast.context?.annotations));
-		if (s.options.errors === "all") {
-			if (s.issues) s.issues.push(issue);
-			else s.issues = [issue];
-		} else return fail$2(new Composite(s.ast, [issue], s.input, s.options));
+		return addIssue(s, s.ast, new Pointer([i], new MissingKey(p.ast.context?.annotations)));
 	}
 }
 var parseArrayOptions = {
@@ -29946,11 +30076,12 @@ var wrapPropertyKeyIssue = (s, ast, key, exit) => {
 	if (exit.cause.reasons.length === 0) return exit;
 	const issue = getSchemaIssue(exit.cause);
 	if (issue === void 0) return failCause$1(map$1(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
-	const pointer = new Pointer([key], issue);
-	if (s.options.errors === "all") {
-		if (s.issues) s.issues.push(pointer);
-		else s.issues = [pointer];
-	} else return fail$2(new Composite(ast, [pointer], s.input, s.options));
+	return addIssue(s, ast, new Pointer([key], issue));
+};
+var addIssue = (s, ast, issue) => {
+	if (s.options.errors !== "all") return fail$2(new Composite(ast, [issue], s.input, s.options));
+	if (s.issues) s.issues.push(issue);
+	else s.issues = [issue];
 };
 /**
 * floating point or integer, with optional exponent
@@ -30122,7 +30253,6 @@ var Objects = class extends ASTNodeImpl {
 					issues: void 0,
 					options
 				};
-				const errorsAllOption = options.errors === "all";
 				const onExcessPropertyError = options.onExcessProperty === "error";
 				const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
 				const indexKeys = indexCount && onExcessPropertyError ? ast.indexSignatures.map((index) => getIndexSignatureKeys(record, index.parameter, options)) : void 0;
@@ -30134,12 +30264,8 @@ var Objects = class extends ASTNodeImpl {
 						const key = inputKeys[i];
 						if (!coveredKeys.has(key)) {
 							const unexpected = new UnexpectedKey(ast, record[key], options);
-							const issue = new Pointer([key], unexpected);
-							if (errorsAllOption) {
-								if (state.issues) state.issues.push(issue);
-								else state.issues = [issue];
-								continue;
-							} else return yield* fail$1(new Composite(ast, [issue], input, options));
+							const failure = addIssue(state, ast, new Pointer([key], unexpected));
+							if (failure) return yield* failure;
 						}
 					}
 				}
@@ -30158,7 +30284,7 @@ var Objects = class extends ASTNodeImpl {
 					}
 				}
 				else if (parseIndexes) {
-					const keyPairs = empty();
+					const keyPairs = empty$1();
 					for (let i = 0; i < indexCount; i++) {
 						const index = indexes[i];
 						const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
@@ -30259,14 +30385,7 @@ function stepProperty(s, p, exit) {
 		return;
 	}
 	delete s.out[p.name];
-	if (!isOptional(p.type)) {
-		const issue = new Pointer([p.name], new MissingKey(p.type.context?.annotations));
-		if (s.options.errors === "all") {
-			if (s.issues) s.issues.push(issue);
-			else s.issues = [issue];
-			return;
-		} else return fail$2(new Composite(s.ast, [issue], s.input, s.options));
-	}
+	if (!isOptional(p.type)) return addIssue(s, s.ast, new Pointer([p.name], new MissingKey(p.type.context?.annotations)));
 }
 var parsePropertiesOptions = {
 	onItem(s, p) {
@@ -31179,12 +31298,15 @@ function fromConst(ast, value) {
 		return fail$1(new InvalidType(ast, input, options));
 	};
 }
+var refinements = /*#__PURE__*/ new WeakMap();
 function fromRefinement(ast, refinement) {
-	return (input, options) => {
+	const parser = (input, options) => {
 		if (input === missing) return missingExit;
 		if (refinement(input)) return sameExit;
 		return fail$1(new InvalidType(ast, input, options));
 	};
+	refinements.set(parser, refinement);
+	return parser;
 }
 /** @internal */
 var parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
@@ -32686,7 +32808,7 @@ globalThis.Uint8Array;
 * @category schemas
 * @since 3.10.0
 */
-function Redacted(value$4, options) {
+function Redacted(value$3, options) {
 	const label = typeof options?.label === "string" ? options.label : void 0;
 	const disallowJsonEncode = options?.disallowJsonEncode === true;
 	const normalizedOptions = label !== void 0 ? disallowJsonEncode ? {
@@ -32694,8 +32816,8 @@ function Redacted(value$4, options) {
 		disallowJsonEncode: true
 	} : { label } : disallowJsonEncode ? { disallowJsonEncode: true } : void 0;
 	const decodeLabel = label !== void 0 ? decodeUnknownEffect$1(Literal(label)) : void 0;
-	return make(declareConstructor()([value$4], ([value$3]) => (input, ast, poptions) => {
-		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$3)(value(input), poptions), {
+	return make(declareConstructor()([value$3], ([value$5]) => (input, ast, poptions) => {
+		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$5)(value(input), poptions), {
 			onSuccess: (value) => make$4(value, { label: input.label }),
 			onFailure: () => {
 				return new Composite(ast, [new Pointer(["value"], new InvalidValue(void 0, input, poptions))], input, poptions);
@@ -32708,12 +32830,12 @@ function Redacted(value$4, options) {
 			payload: normalizedOptions ?? null
 		},
 		expected: "Redacted",
-		toCodecJson: ([value$5]) => link()(value$5, {
+		toCodecJson: ([value$2]) => link()(value$2, {
 			decode: transform$1((e) => make$4(e, { label })),
 			encode: disallowJsonEncode ? forbidden((oe) => "Cannot serialize Redacted" + (isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")) : transform$1(value)
 		}),
 		toEquivalence: ([value]) => makeEquivalence(value)
-	}).ast, { value: value$4 });
+	}).ast, { value: value$3 });
 }
 var immerable = /*#__PURE__*/ globalThis.Symbol.for("immer-draftable");
 var payloadToken = {};
@@ -33023,6 +33145,6 @@ var GitService = class extends Service()("GitService", { make: succeed$1({ creat
 } }) }) {
 	static layer = effect(this, this.make);
 };
-export { failCause as $, match$3 as $t, make as A, __exportAll as An, isDieReason as At, passthrough$1 as B, isSuccess$1 as Bt, SchemaError as C, BearerCredentialHandler as Cn, tryPromise as Ct, decodeUnknownEffect as D, require_tunnel as Dn, mergeAll as Dt, Union as E, require_undici as En, merge as Et, decodeTo$1 as F, reasonAnnotations as Ft, all as G, Reference as Gt, Pointer as H, mapError$2 as Ht, getIndexSignatureKeys as I, isCanonicalArrayIndex as It, catchEager as J, fromNullishOr as Jt, as as K, Service as Kt, toEncoded as L, fail$4 as Lt, toCodecStringTree as M, __toCommonJS as Mn, makeDieReason as Mt, decodeUnknownEffect$1 as N, __toESM as Nn, makeFailReason as Nt, decodeUnknownResult as O, __commonJSMin as On, succeed$2 as Ot, applyToSelfOrLastLinkEncoding as P, pretty as Pt, fail$1 as Q, map$6 as Qt, unknown as R, flatMap$2 as Rt, Redacted as S, exec as Sn, tapError as St, Struct as T, HttpCodes as Tn, effect as Tt, value as U, succeed$5 as Ut, transformEffect$1 as V, map$5 as Vt, acquireRelease as W, try_$2 as Wt, catchTags as X, getOrUndefined$1 as Xt, catchTag as Y, getOrElse as Yt, catch_ as Z, isNone as Zt, Literal as _, info as _n, runPromise as _t, GitHubApiError as a, format$1 as an, gen as at, NullOr as b, setSecret as bn, suspend as bt, InvalidMaxCommentLengthError as c, assignProperty as cn, logInfo as ct, NixDixError as d, memoize as dn, mapEager as dt, none as en, flatMap as et, NixPathInfoError as f, pipe as fn, mapError as ft, BooleanLiterals as g, getState as gn, provide as gt, Boolean$1 as h, getInput as hn, promise as ht, AttributeParseError as i, toJson as in, fromResult as it, makeFilter as j, __require as jn, isFailReason as jt, isPattern as k, __esmMin as kn, fromReasons as kt, MissingAttributesError as l, dual as ln, logWarning as lt, ArraySchema as m, error as mn, orElseSucceed as mt, removeWorktree as n, Prototype as nn, fnUntraced as nt, InvalidCommentStrategyError as o, isObject as on, isEffect as ot, NotPullRequestContextError as p, debug as pn, option as pt, catchCause as q, flatMap$3 as qt, ArtifactError as r, PipeInspectableProto as rn, forEach as rt, InvalidDirectoryError as s, isTagged as sn, logError as st, GitService as t, some as tn, flatMapEager as tt, NixBuildError as u, identity as un, map as ut, Literals as v, setFailed as vn, scoped as vt, String$1 as w, HttpClient as wn, try_ as wt, Number$1 as x, warning as xn, sync as xt, NonEmptyString as y, setOutput as yn, succeed$1 as yt, Transformation as z, isFailure as zt };
+export { failCause as $, match$3 as $t, make as A, __exportAll as An, isDieReason as At, passthrough$1 as B, isSuccess$1 as Bt, SchemaError as C, BearerCredentialHandler as Cn, tryPromise as Ct, decodeUnknownEffect as D, require_tunnel as Dn, mergeAll as Dt, Union as E, require_undici as En, merge as Et, decodeTo$1 as F, reasonAnnotations as Ft, all as G, Reference as Gt, Pointer as H, mapError$2 as Ht, getIndexSignatureKeys as I, isCanonicalArrayIndex as It, catchEager as J, fromNullishOr as Jt, as as K, Service as Kt, toEncoded as L, fail$4 as Lt, toCodecStringTree as M, __toCommonJS as Mn, makeDieReason as Mt, decodeUnknownEffect$1 as N, __toESM as Nn, makeFailReason as Nt, decodeUnknownResult as O, __commonJSMin as On, succeed$2 as Ot, applyToSelfOrLastLinkEncoding as P, pretty as Pt, fail$1 as Q, map$5 as Qt, unknown as R, flatMap$2 as Rt, Redacted as S, exec as Sn, tapError as St, Struct as T, HttpCodes as Tn, effect as Tt, value as U, succeed$5 as Ut, transformEffect$1 as V, map$4 as Vt, acquireRelease as W, try_$2 as Wt, catchTags as X, getOrUndefined$1 as Xt, catchTag as Y, getOrElse as Yt, catch_ as Z, isNone as Zt, Literal as _, info as _n, runPromise as _t, GitHubApiError as a, format$1 as an, gen as at, NullOr as b, setSecret as bn, suspend as bt, InvalidMaxCommentLengthError as c, assignProperty as cn, logInfo as ct, NixDixError as d, memoize as dn, mapEager as dt, none as en, flatMap as et, NixPathInfoError as f, pipe as fn, mapError as ft, BooleanLiterals as g, getState as gn, provide as gt, Boolean$1 as h, getInput as hn, promise as ht, AttributeParseError as i, toJson as in, fromResult as it, makeFilter as j, __require as jn, isFailReason as jt, isPattern as k, __esmMin as kn, fromReasons as kt, MissingAttributesError as l, dual as ln, logWarning as lt, ArraySchema as m, error as mn, orElseSucceed as mt, removeWorktree as n, Prototype as nn, fnUntraced as nt, InvalidCommentStrategyError as o, isObject as on, isEffect as ot, NotPullRequestContextError as p, debug as pn, option as pt, catchCause as q, flatMap$3 as qt, ArtifactError as r, PipeInspectableProto as rn, forEach as rt, InvalidDirectoryError as s, isTagged as sn, logError as st, GitService as t, some as tn, flatMapEager as tt, NixBuildError as u, identity as un, map as ut, Literals as v, setFailed as vn, scoped as vt, String$1 as w, HttpClient as wn, try_ as wt, Number$1 as x, warning as xn, sync as xt, NonEmptyString as y, setOutput as yn, succeed$1 as yt, Transformation as z, isFailure as zt };
 
-//# sourceMappingURL=git-DV_xzdPR.js.map
+//# sourceMappingURL=git-wUctNEWW.js.map
