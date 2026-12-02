@@ -1,4 +1,4 @@
-import { $ as failCause, $t as none, A as make$4, An as __commonJSMin, At as isFailReason, B as passthrough, Bt as map$4, C as SchemaError, Cn as warning, Ct as try_$1, D as decodeUnknownEffect$1, Dn as HttpCodes, Dt as succeed$1, E as Union, En as HttpClient, Et as mergeAll, F as decodeTo, Fn as __toESM, Ft as isCanonicalArrayIndex, G as all, Gt as Service, H as Pointer, Ht as succeed$2, I as getIndexSignatureKeys, It as fail$1, J as catchEager, Jt as getOrElse, K as as, Kt as flatMap$2, L as toEncoded, Lt as flatMap$1, M as toCodecStringTree, Mn as __exportAll, Mt as makeFailReason, N as decodeUnknownEffect, Nn as __require, Nt as pretty, O as decodeUnknownResult, On as require_undici, Ot as fromReasons, P as applyToSelfOrLastLinkEncoding, Pn as __toCommonJS, Pt as reasonAnnotations, Q as fail, Qt as match, R as unknown, Rt as isFailure, S as Redacted$1, Sn as setSecret, St as tryPromise, T as Struct, Tn as BearerCredentialHandler, Tt as merge$1, U as value, Ut as try_, V as transformEffect, Vt as mapError, W as acquireRelease, Wt as Reference, X as catchTags, Xt as isNone, Y as catchTag, Yt as getOrUndefined, Z as catch_, Zt as map$5, _ as Literal, _n as getInput, _t as runPromise, a as GitHubApiError, an as format, at as gen, b as NullOr, bn as setFailed$1, bt as sync, c as InvalidMaxCommentLengthError, cn as symbol$1, ct as logInfo, d as NixDixError, dn as dual, dt as mapEager, en as some$2, et as flatMap, f as NixPathInfoError, fn as identity, ft as mapError$1, g as BooleanLiterals, gn as error, gt as provide, h as Boolean$2, hn as debug, ht as promise, i as AttributeParseError, in as toJson, it as fromResult, j as makeFilter, jn as __esmMin, jt as makeDieReason, k as isPattern, kn as require_tunnel, kt as isDieReason, l as MissingAttributesError, ln as isObject$2, lt as logWarning, m as ArraySchema, mn as pipe, mt as orElseSucceed, nn as PipeInspectableProto, nt as fnUntraced, o as InvalidCommentStrategyError, on as symbol, ot as isEffect, p as NotPullRequestContextError, pn as memoize$1, pt as option$1, q as catchCause, qt as fromNullishOr, r as ArtifactError, rn as assignProperty, rt as forEach, s as InvalidDirectoryError, sn as random, st as logError, t as GitService, tn as Prototype, tt as flatMapEager, u as NixBuildError, un as isTagged, ut as map$3, v as Literals$1, vt as scoped, w as String$2, wn as exec, wt as effect, x as Number$1, xn as setOutput, xt as tapError, y as NonEmptyString, yn as info, yt as succeed, z as Transformation, zt as isSuccess } from "./assets/git-BBmxhVPn.js";
+import { $ as failCause, $t as match, A as make$4, An as __exportAll, At as isDieReason, B as passthrough, Bt as isSuccess, C as SchemaError, Cn as BearerCredentialHandler, Ct as tryPromise, D as decodeUnknownEffect$1, Dn as require_tunnel, Dt as mergeAll, E as Union, En as require_undici, Et as merge$1, F as decodeTo, Ft as reasonAnnotations, G as all, Gt as Reference, H as Pointer, Ht as mapError, I as getIndexSignatureKeys, It as isCanonicalArrayIndex, J as catchEager, Jt as fromNullishOr, K as as, Kt as Service, L as toEncoded, Lt as fail$1, M as toCodecStringTree, Mn as __toCommonJS, Mt as makeDieReason, N as decodeUnknownEffect, Nn as __toESM, Nt as makeFailReason, O as decodeUnknownResult, On as __commonJSMin, Ot as succeed$1, P as applyToSelfOrLastLinkEncoding, Pt as pretty, Q as fail, Qt as map$5, R as unknown, Rt as flatMap$1, S as Redacted$1, Sn as exec, St as tapError, T as Struct, Tn as HttpCodes, Tt as effect, U as value, Ut as succeed$2, V as transformEffect, Vt as map$4, W as acquireRelease, Wt as try_, X as catchTags, Xt as getOrUndefined, Y as catchTag, Yt as getOrElse, Z as catch_, Zt as isNone, _ as Literal, _n as info, _t as runPromise, a as GitHubApiError, an as format, at as gen, b as NullOr, bn as setSecret, bt as suspend, c as InvalidMaxCommentLengthError, cn as assignProperty, ct as logInfo, d as NixDixError, dn as memoize$1, dt as mapEager, en as none, et as flatMap, f as NixPathInfoError, fn as pipe, ft as mapError$1, g as BooleanLiterals, gt as provide, h as Boolean$2, hn as getInput, ht as promise, i as AttributeParseError, in as toJson, it as fromResult, j as makeFilter, jn as __require, jt as isFailReason, k as isPattern, kn as __esmMin, kt as fromReasons, l as MissingAttributesError, ln as dual, lt as logWarning, m as ArraySchema, mn as error, mt as orElseSucceed, nn as Prototype, nt as fnUntraced, o as InvalidCommentStrategyError, on as isObject$2, ot as isEffect, p as NotPullRequestContextError, pn as debug, pt as option$1, q as catchCause, qt as flatMap$2, r as ArtifactError, rn as PipeInspectableProto, rt as forEach, s as InvalidDirectoryError, sn as isTagged, st as logError, t as GitService, tn as some$2, tt as flatMapEager, u as NixBuildError, un as identity, ut as map$3, v as Literals$1, vn as setFailed$1, vt as scoped, w as String$2, wn as HttpClient, wt as try_$1, x as Number$1, xn as warning, xt as sync, y as NonEmptyString, yn as setOutput, yt as succeed, z as Transformation, zt as isFailure } from "./assets/git-DK2vyj9P.js";
 import * as os$2 from "os";
 import os, { EOL } from "os";
 import * as crypto from "crypto";
@@ -24,28 +24,10 @@ import * as fs$2 from "fs/promises";
 import fs$1, { realpath } from "fs/promises";
 import * as nodePath from "node:path";
 // node_modules/effect/dist/MutableRef.js
-/**
-* Stores synchronous mutable state in a small reference object.
-*
-* A `MutableRef<A>` stores one current value and exposes it through `.current`.
-* Unlike `Ref`, its operations are synchronous and update the same object in
-* place. This module includes pipeable helpers for reading, setting, comparing,
-* and updating the value, plus numeric increment/decrement helpers and a
-* boolean toggle helper.
-*
-* @stability stable
-* @since 2.0.0
-*/
 var TypeId$1 = "~effect/MutableRef";
 var MutableRefProto = {
 	[TypeId$1]: TypeId$1,
 	...PipeInspectableProto,
-	[symbol](that) {
-		return this === that;
-	},
-	[symbol$1]() {
-		return random(this);
-	},
 	toJSON() {
 		return {
 			_id: "MutableRef",
@@ -599,7 +581,8 @@ function fromEnvRecord(env, options) {
 * `Record`.
 *
 * The default environment merges `process.env` and `import.meta.env` (when
-* available). Override by passing `{ env: { ... } }`.
+* available). Override by passing `{ env: { ... } }`, which behaves like
+* {@link fromEnvRecord}.
 *
 * Literal empty strings are treated as missing values when loaded as values by
 * default. Pass `{ preserveEmptyStrings: true }` to keep empty strings as
@@ -607,6 +590,15 @@ function fromEnvRecord(env, options) {
 * names present in the source.
 *
 * Never fails with `SourceError` — all lookups are synchronous.
+*
+* **Gotchas**
+*
+* Without `env`, the environment is read once, when the first lookup effect
+* runs, not when the provider is created. Later lookups, including those
+* through providers derived with {@link mapInput}, {@link nested}, or
+* {@link constantCase}, reuse that snapshot and do not observe later
+* environment changes. Use `fromEnvRecord({ ...process.env })` to take the
+* snapshot at a chosen moment.
 *
 * **Example** (Reading from a custom env record)
 *
@@ -636,14 +628,16 @@ function fromEnvRecord(env, options) {
 * @since 2.0.0
 */
 function fromEnv(options) {
-	return fromEnvRecord(options?.env ?? {
+	if (options?.env !== void 0) return fromEnvRecord(options.env, options);
+	let provider;
+	return make$2((path) => suspend(() => (provider ??= fromEnvRecord({
 		...globalThis.process?.env,
 		"BASE_URL": "/",
 		"DEV": false,
 		"MODE": "production",
 		"PROD": true,
 		"SSR": true
-	}, { preserveEmptyStrings: options?.preserveEmptyStrings });
+	}, options)).load(path)));
 }
 function buildEnvTrie(env) {
 	const trie = {};
@@ -715,9 +709,11 @@ var ConfigError = class {
 	cause;
 	constructor(cause) {
 		this.cause = cause;
-	}
-	get message() {
-		return this.cause.toString();
+		Object.defineProperty(this, "message", {
+			value: cause.toString(),
+			enumerable: false,
+			configurable: true
+		});
 	}
 	toString() {
 		return `ConfigError(${this.message})`;
@@ -750,6 +746,14 @@ var evaluateAt = (self, provider, pathPrefix) => self.evaluator(provider, pathPr
 * Use when you need to transform a parsed config value with a function that
 * cannot fail.
 *
+* **Gotchas**
+*
+* A function that throws, such as a brand constructor with checks, produces a
+* defect rather than a `ConfigError`. Validate in the schema passed to
+* {@link schema} instead, where `Schema.fromBrand` applies the constructor's
+* checks. For other fallible transformations, use {@link mapEffect} and fail
+* with a `ConfigError`.
+*
 * **Example** (Uppercasing a string config)
 *
 * ```ts import.meta.vitest
@@ -764,6 +768,7 @@ var evaluateAt = (self, provider, pathPrefix) => self.evaluator(provider, pathPr
 * ```
 *
 * @see {@link mapEffect} – when the transformation can fail
+* @see {@link schema} – when a schema can validate the value
 *
 * @stability stable
 * @category mapping
@@ -1177,12 +1182,6 @@ function Redacted(name) {
 var RefProto = {
 	["~effect/Ref"]: { _A: identity },
 	...PipeInspectableProto,
-	[symbol](that) {
-		return this === that;
-	},
-	[symbol$1]() {
-		return random(this);
-	},
 	toJSON() {
 		return {
 			_id: "Ref",
