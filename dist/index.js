@@ -1,4 +1,4 @@
-import { $ as failCause, $t as match, A as make$4, An as __exportAll, At as isDieReason, B as passthrough, Bt as isSuccess, C as SchemaError, Cn as BearerCredentialHandler, Ct as tryPromise, D as decodeUnknownEffect$1, Dn as require_tunnel, Dt as mergeAll, E as Union, En as require_undici, Et as merge$1, F as decodeTo, Ft as reasonAnnotations, G as all, Gt as Reference, H as Pointer, Ht as mapError, I as getIndexSignatureKeys, It as isCanonicalArrayIndex, J as catchEager, Jt as fromNullishOr, K as as, Kt as Service, L as toEncoded, Lt as fail$1, M as toCodecStringTree, Mn as __toCommonJS, Mt as makeDieReason, N as decodeUnknownEffect, Nn as __toESM, Nt as makeFailReason, O as decodeUnknownResult, On as __commonJSMin, Ot as succeed$1, P as applyToSelfOrLastLinkEncoding, Pt as pretty, Q as fail, Qt as map$5, R as unknown, Rt as flatMap$1, S as Redacted$1, Sn as exec, St as tapError, T as Struct, Tn as HttpCodes, Tt as effect, U as value, Ut as succeed$2, V as transformEffect, Vt as map$4, W as acquireRelease, Wt as try_, X as catchTags, Xt as getOrUndefined, Y as catchTag, Yt as getOrElse, Z as catch_, Zt as isNone, _ as Literal, _n as info, _t as runPromise, a as GitHubApiError, an as format, at as gen, b as NullOr, bn as setSecret, bt as suspend, c as InvalidMaxCommentLengthError, cn as assignProperty, ct as logInfo, d as NixDixError, dn as memoize$1, dt as mapEager, en as none, et as flatMap, f as NixPathInfoError, fn as pipe, ft as mapError$1, g as BooleanLiterals, gt as provide, h as Boolean$2, hn as getInput, ht as promise, i as AttributeParseError, in as toJson, it as fromResult, j as makeFilter, jt as isFailReason, k as isPattern, kn as __esmMin, kt as fromReasons, l as MissingAttributesError, ln as dual, lt as logWarning, m as ArraySchema, mn as error, mt as orElseSucceed, nn as Prototype, nt as fnUntraced, o as InvalidCommentStrategyError, on as isObject$2, ot as isEffect, p as NotPullRequestContextError, pn as debug, pt as option$1, q as catchCause, qt as flatMap$2, r as ArtifactError, rn as PipeInspectableProto, rt as forEach, s as InvalidDirectoryError, sn as isTagged, st as logError, t as GitService, tn as some$2, tt as flatMapEager, u as NixBuildError, un as identity, ut as map$3, v as Literals$1, vn as setFailed$1, vt as scoped, w as String$2, wn as HttpClient, wt as try_$1, x as Number$1, xn as warning, xt as sync, y as NonEmptyString, yn as setOutput, yt as succeed, z as Transformation, zt as isFailure } from "./assets/git-wUctNEWW.js";
+import { $ as failCause, $t as match, A as make$4, An as __exportAll, At as isDieReason, B as passthrough, Bt as isSuccess, C as SchemaError, Cn as BearerCredentialHandler, Ct as tryPromise, D as decodeUnknownEffect$1, Dn as require_tunnel, Dt as mergeAll, E as Union, En as require_undici, Et as merge$1, F as decodeTo, Ft as reasonAnnotations, G as all, Gt as Reference, H as Pointer, Ht as mapError, I as getIndexSignatureKeys, It as isCanonicalArrayIndex, J as catchEager, Jt as fromNullishOr, K as as, Kt as Service, L as toEncoded, Lt as fail$1, M as toCodecStringTree, Mn as __toCommonJS, Mt as makeDieReason, N as decodeUnknownEffect, Nn as __toESM, Nt as makeFailReason, O as decodeUnknownResult, On as __commonJSMin, Ot as succeed$1, P as applyToSelfOrLastLinkEncoding, Pt as pretty, Q as fail, Qt as map$5, R as unknown, Rt as flatMap$1, S as Redacted$1, Sn as exec, St as tapError, T as Struct, Tn as HttpCodes, Tt as effect, U as value, Ut as succeed$2, V as transformEffect, Vt as map$4, W as acquireRelease, Wt as try_, X as catchTags, Xt as getOrUndefined, Y as catchTag, Yt as getOrElse, Z as catch_, Zt as isNone, _ as Literal, _n as info, _t as runPromise, a as GitHubApiError, an as format, at as gen, b as NullOr, bn as setSecret, bt as suspend, c as InvalidMaxCommentLengthError, cn as assignProperty, ct as logInfo, d as NixDixError, dn as memoize$1, dt as mapEager, en as none, et as flatMap, f as NixPathInfoError, fn as pipe, ft as mapError$1, g as BooleanLiterals, gt as provide, h as Boolean$2, hn as getInput, ht as promise, i as AttributeParseError, in as toJson, it as fromResult, j as makeFilter, jt as isFailReason, k as isPattern, kn as __esmMin, kt as fromReasons, l as MissingAttributesError, ln as dual, lt as logWarning, m as ArraySchema, mn as error, mt as orElseSucceed, nn as Prototype, nt as fnUntraced, o as InvalidCommentStrategyError, on as isObject$2, ot as isEffect, p as NotPullRequestContextError, pn as debug, pt as option$1, q as catchCause, qt as flatMap$2, r as ArtifactError, rn as PipeInspectableProto, rt as forEach, s as InvalidDirectoryError, sn as isTagged, st as logError, t as GitService, tn as some$2, tt as flatMapEager, u as NixBuildError, un as identity, ut as map$3, v as Literals$1, vn as setFailed$1, vt as scoped, w as String$2, wn as HttpClient, wt as try_$1, x as Number$1, xn as warning, xt as sync, y as NonEmptyString, yn as setOutput, yt as succeed, z as Transformation, zt as isFailure } from "./assets/git-YstsCvB-.js";
 import * as fs$1 from "fs";
 import { existsSync, readFileSync } from "fs";
 import * as crypto from "crypto";
@@ -77764,6 +77764,20 @@ var require_unzip_stream = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 	var SIG_CDIR64_RECORD_END = 0x6064b50;
 	var SIG_CDIR64_LOCATOR_END = 0x7064b50;
 	var SIG_CDIR_RECORD_END = 0x6054b50;
+	var DATA_DESCRIPTOR_SIZE = 16;
+	var DATA_DESCRIPTOR64_SIZE = 24;
+	var MAX_PADDING = 28;
+	function isRecordAt(data, offset) {
+		for (var end = offset + MAX_PADDING; offset < end && data.readUInt16LE(offset) !== 19280; offset++);
+		switch (data.readUInt32LE(offset)) {
+			case SIG_LOCAL_FILE_HEADER:
+			case SIG_CDIR_RECORD:
+			case SIG_CDIR64_RECORD_END:
+			case SIG_CDIR64_LOCATOR_END:
+			case SIG_CDIR_RECORD_END: return true;
+			default: return false;
+		}
+	}
 	function UnzipStream(options) {
 		if (!(this instanceof UnzipStream)) return new UnzipStream(options);
 		stream.Transform.call(this);
@@ -77974,23 +77988,13 @@ var require_unzip_stream = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			var zip64Mode = vars.extra.zip64Mode;
 			var matcherStream = new MatcherStream({
 				pattern,
-				requiredExtraSize: zip64Mode ? 20 : 12
+				requiredExtraSize: 52
 			}, function(matchedChunk, sizeSoFar) {
-				var vars = self._readDataDescriptor(matchedChunk, zip64Mode);
-				var compressedSizeMatches = vars.compressedSize === sizeSoFar;
-				if (!zip64Mode && !compressedSizeMatches && sizeSoFar >= FOUR_GIGS) {
-					var overflown = sizeSoFar - FOUR_GIGS;
-					while (overflown >= 0) {
-						compressedSizeMatches = vars.compressedSize === overflown;
-						if (compressedSizeMatches) break;
-						overflown -= FOUR_GIGS;
-					}
-				}
-				if (!compressedSizeMatches) return;
+				var descriptorSize = self._matchDataDescriptor(matchedChunk, sizeSoFar, zip64Mode);
+				if (!descriptorSize) return;
 				self.state = states.FILE_DATA_END;
-				var sliceOffset = zip64Mode ? 24 : 16;
-				if (self.data.length > 0) self.data = Buffer.concat([matchedChunk.slice(sliceOffset), self.data]);
-				else self.data = matchedChunk.slice(sliceOffset);
+				if (self.data.length > 0) self.data = Buffer.concat([matchedChunk.slice(descriptorSize), self.data]);
+				else self.data = matchedChunk.slice(descriptorSize);
 				return true;
 			});
 			this.outStreamInfo.stream = matcherStream;
@@ -78141,6 +78145,12 @@ var require_unzip_stream = /* @__PURE__ */ __commonJSMin(((exports, module) => {
 			index += vars.extraSize;
 		}
 		return result;
+	};
+	UnzipStream.prototype._matchDataDescriptor = function(data, sizeSoFar, zip64Mode) {
+		if (this._readDataDescriptor(data, true).compressedSize === sizeSoFar && isRecordAt(data, DATA_DESCRIPTOR64_SIZE)) return DATA_DESCRIPTOR64_SIZE;
+		if (zip64Mode) return 0;
+		if (this._readDataDescriptor(data, false).compressedSize === sizeSoFar % FOUR_GIGS && isRecordAt(data, DATA_DESCRIPTOR_SIZE)) return DATA_DESCRIPTOR_SIZE;
+		return 0;
 	};
 	UnzipStream.prototype._readDataDescriptor = function(data, zip64Mode) {
 		if (zip64Mode) {
