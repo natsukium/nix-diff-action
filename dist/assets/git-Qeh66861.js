@@ -18171,6 +18171,20 @@ var getAllObjectKeys = (obj) => {
 };
 /** @internal */
 var byReferenceInstances = /*#__PURE__*/ new WeakSet();
+/**
+* DOM nodes and ranges compare and hash by reference: walking their properties
+* traverses the document and can throw. `Node.prototype` owns `DOCUMENT_NODE`
+* and `nodeType` in every realm. Browsers tag `AbstractRange.prototype` (the
+* base of `Range` and `StaticRange`); happy-dom's `Range.prototype` instead owns
+* `compareBoundaryPoints` and `startOffset`. Only own descriptors are read, so
+* no getter runs.
+*
+* @internal
+*/
+var isDomReference = (u) => {
+	for (let p = Object.getPrototypeOf(u); p !== null; p = Object.getPrototypeOf(p)) if (Object.hasOwn(p, "DOCUMENT_NODE") && Object.hasOwn(p, "nodeType") || Object.getOwnPropertyDescriptor(p, Symbol.toStringTag)?.value === "AbstractRange" || Object.hasOwn(p, "compareBoundaryPoints") && Object.hasOwn(p, "startOffset")) return true;
+	return false;
+};
 /** @internal */
 var objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
 /**
@@ -18266,6 +18280,8 @@ var symbol$1 = "~effect/Hash";
 * This function can hash primitives (numbers, strings, booleans, etc.) as well as
 * objects, arrays, and other complex data structures. It automatically handles
 * different types and provides a consistent hash value for equivalent inputs.
+* Functions, DOM nodes, and DOM ranges without a `Hash` implementation hash by
+* reference.
 *
 * **Gotchas**
 *
@@ -18322,7 +18338,7 @@ var hash = (self) => {
 					} else if (kind >= 5) h = hashIndexed(self);
 					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
 					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
-					else h = structure(self);
+					else h = isDomReference(self) ? random(self) : structure(self);
 				} finally {
 					visitedObjects.delete(self);
 				}
@@ -18777,7 +18793,7 @@ function compareStructure(self, that) {
 	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
 	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
 	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
-	return compareRecords(self, that);
+	return !isDomReference(self) && !isDomReference(that) && compareRecords(self, that);
 }
 function compareArrays(self, that) {
 	if (self.length !== that.length) return false;
@@ -19014,23 +19030,35 @@ function isBoolean(input) {
 *
 * **When to use**
 *
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* callable function.
+* Use when narrowing a union that includes a known function type.
 *
 * **Details**
 *
 * Uses `typeof input === "function"`.
 *
-* **Example** (Guarding functions)
+* **Gotchas**
+*
+* - Guarding an `unknown` value narrows it to the global `Function` type, so
+*   calling it returns `any`. With type-aware lint rules enabled, the call
+*   triggers `no-unsafe-call` and assigning the result triggers
+*   `no-unsafe-assignment`.
+* - ES class constructors also pass this guard, but throw a `TypeError` when
+*   called without `new`.
+*
+* **Example** (Narrowing a union containing a function)
 *
 * ```ts import.meta.vitest
 * import { Predicate } from "effect"
 *
-* const data: unknown = () => 1
-*
-* if (Predicate.isFunction(data)) {
-*   data() // => 1
+* function format(value: string | ((n: number) => string)) {
+*   if (Predicate.isFunction(value)) {
+*     return value(1) // inferred as string
+*   }
+*   return value
 * }
+*
+* format((n) => `#${n}`) // => "#1"
+* format("static") // => "static"
 * ```
 *
 * @see {@link isObjectKeyword}
@@ -22706,15 +22734,34 @@ var postTask = (scheduler, f) => {
 		cancelled = true;
 	};
 };
+var channel;
+var makeChannel = () => {
+	const tasks = [];
+	const { port1, port2 } = new MessageChannel();
+	port1.onmessage = () => tasks.shift()();
+	return { postTask(task) {
+		port2.postMessage(0);
+		tasks.push(task);
+	} };
+};
 var setTimer = typeof globalThis.setImmediate === "function" ? (f) => {
 	const timer = globalThis.setImmediate(f);
 	return () => globalThis.clearImmediate(timer);
 } : (f) => {
 	const scheduler = globalThis.scheduler;
 	if (typeof scheduler?.postTask === "function") return postTask(scheduler, f);
+	if ("onmessage" in globalThis && typeof MessageChannel === "function") return postTask(channel ??= makeChannel(), f);
 	const timer = setTimeout(f, 0);
 	return () => clearTimeout(timer);
 };
+/**
+* Schedules `f` for the next macrotask and returns a cancellation function.
+*
+* Falls back to a microtask if the host rejects timer setup, as Cloudflare
+* Workers can at module load.
+*
+* @internal
+*/
 var setImmediate$1 = (f) => {
 	try {
 		return setTimer(f);
@@ -24468,6 +24515,7 @@ var ClockImpl = class {
 	}
 };
 var nanosPerMilli = /*#__PURE__*/ BigInt(1e6);
+/** @internal */
 var monotonicNowNanos = /*#__PURE__*/ function() {
 	const processHrtime = globalThis.process?.hrtime;
 	if (typeof processHrtime?.bigint === "function") return () => processHrtime.bigint();
@@ -28125,10 +28173,14 @@ var make$7 = (value, scale) => {
 	o.scale = scale;
 	return o;
 };
+var setNormalized = (self, normalized) => Object.defineProperty(self, "normalized", {
+	value: normalized,
+	writable: true,
+	configurable: true
+}).normalized;
 var makeNormalized = (value, scale) => {
 	const o = make$7(value, scale);
-	o.normalized = o;
-	return o;
+	return setNormalized(o, o);
 };
 var bigint0 = /*#__PURE__*/ BigInt(0);
 var bigint1 = /*#__PURE__*/ BigInt(1);
@@ -28161,15 +28213,11 @@ var zero = /*#__PURE__*/ makeNormalized(bigint0, 0);
 * @since 2.0.0
 */
 var normalize = (self) => {
-	if (self.normalized === void 0) {
-		if (self.value === bigint0) self.normalized = zero;
-		else {
-			const digits = `${self.value}`;
-			const zeros = trailingZeros(digits);
-			self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros);
-		}
-	}
-	return self.normalized;
+	if (self.normalized !== void 0) return self.normalized;
+	if (self.value === bigint0) return setNormalized(self, zero);
+	const digits = `${self.value}`;
+	const zeros = trailingZeros(digits);
+	return setNormalized(self, makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros));
 };
 var trailingZeros = (digits) => {
 	let end = digits.length;
@@ -29763,7 +29811,6 @@ var unknown = /*#__PURE__*/ new Unknown();
 */
 var Literal$1 = class extends ASTNodeImpl {
 	_tag = "Literal";
-	literal;
 	constructor(literal, annotations, checks, encoding, context) {
 		super(annotations, checks, encoding, context);
 		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
@@ -29771,7 +29818,8 @@ var Literal$1 = class extends ASTNodeImpl {
 	}
 	/** @internal */
 	getParser() {
-		return fromConst(this, this.literal);
+		const literal = this.literal;
+		return fromRefinement(this, (input) => input === literal);
 	}
 	/** @internal */
 	matchPart(s, _options) {
@@ -29852,6 +29900,11 @@ var Number$2 = class extends ASTNodeImpl {
 	/** @internal */
 	matchPart(s, options) {
 		return this._match(isStringFiniteRegExp, s, options);
+	}
+	/** @internal */
+	getPrefixEnd(input, pos) {
+		templateNumberPrefix.lastIndex = pos;
+		return templateNumberPrefix.test(input) ? templateNumberPrefix.lastIndex : pos - 1;
 	}
 	_match(regexp, s, options) {
 		if (!regexp.test(s)) return void 0;
@@ -31291,10 +31344,10 @@ function reverseBody(body, edge) {
 	return out;
 }
 function fromConst(ast, value) {
-	const succeed$7 = value === 0 ? sameExit : succeed(value);
+	const succeed$8 = value === 0 ? sameExit : succeed(value);
 	return (input, options) => {
 		if (input === missing) return missingExit;
-		if (input === value) return succeed$7;
+		if (input === value) return succeed$8;
 		return fail$1(new InvalidType(ast, input, options));
 	};
 }
@@ -31308,6 +31361,7 @@ function fromRefinement(ast, refinement) {
 	refinements.set(parser, refinement);
 	return parser;
 }
+var templateNumberPrefix = /*#__PURE__*/ new globalThis.RegExp(FINITE_PATTERN, "y");
 /** @internal */
 var parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
 	switch (ast._tag) {
@@ -32808,7 +32862,7 @@ globalThis.Uint8Array;
 * @category schemas
 * @since 3.10.0
 */
-function Redacted(value$3, options) {
+function Redacted(value$4, options) {
 	const label = typeof options?.label === "string" ? options.label : void 0;
 	const disallowJsonEncode = options?.disallowJsonEncode === true;
 	const normalizedOptions = label !== void 0 ? disallowJsonEncode ? {
@@ -32816,8 +32870,8 @@ function Redacted(value$3, options) {
 		disallowJsonEncode: true
 	} : { label } : disallowJsonEncode ? { disallowJsonEncode: true } : void 0;
 	const decodeLabel = label !== void 0 ? decodeUnknownEffect$1(Literal(label)) : void 0;
-	return make(declareConstructor()([value$3], ([value$5]) => (input, ast, poptions) => {
-		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$5)(value(input), poptions), {
+	return make(declareConstructor()([value$4], ([value$3]) => (input, ast, poptions) => {
+		if (isRedacted(input)) return flatMapEager(decodeLabel !== void 0 ? mapErrorEager(decodeLabel(input.label, poptions), (issue) => new Pointer(["label"], issue)) : void_, () => mapBothEager(decodeUnknownEffect$1(value$3)(value(input), poptions), {
 			onSuccess: (value) => make$4(value, { label: input.label }),
 			onFailure: () => {
 				return new Composite(ast, [new Pointer(["value"], new InvalidValue(void 0, input, poptions))], input, poptions);
@@ -32830,12 +32884,12 @@ function Redacted(value$3, options) {
 			payload: normalizedOptions ?? null
 		},
 		expected: "Redacted",
-		toCodecJson: ([value$2]) => link()(value$2, {
+		toCodecJson: ([value$5]) => link()(value$5, {
 			decode: transform$1((e) => make$4(e, { label })),
 			encode: disallowJsonEncode ? forbidden((oe) => "Cannot serialize Redacted" + (isSome(oe) && typeof oe.value.label === "string" ? ` with label: "${oe.value.label}"` : "")) : transform$1(value)
 		}),
 		toEquivalence: ([value]) => makeEquivalence(value)
-	}).ast, { value: value$3 });
+	}).ast, { value: value$4 });
 }
 var immerable = /*#__PURE__*/ globalThis.Symbol.for("immer-draftable");
 var payloadToken = {};
@@ -33147,4 +33201,4 @@ var GitService = class extends Service()("GitService", { make: succeed$1({ creat
 };
 export { failCause as $, match$3 as $t, make as A, __exportAll as An, isDieReason as At, passthrough$1 as B, isSuccess$1 as Bt, SchemaError as C, BearerCredentialHandler as Cn, tryPromise as Ct, decodeUnknownEffect as D, require_tunnel as Dn, mergeAll as Dt, Union as E, require_undici as En, merge as Et, decodeTo$1 as F, reasonAnnotations as Ft, all as G, Reference as Gt, Pointer as H, mapError$2 as Ht, getIndexSignatureKeys as I, isCanonicalArrayIndex as It, catchEager as J, fromNullishOr as Jt, as as K, Service as Kt, toEncoded as L, fail$4 as Lt, toCodecStringTree as M, __toCommonJS as Mn, makeDieReason as Mt, decodeUnknownEffect$1 as N, __toESM as Nn, makeFailReason as Nt, decodeUnknownResult as O, __commonJSMin as On, succeed$2 as Ot, applyToSelfOrLastLinkEncoding as P, pretty as Pt, fail$1 as Q, map$5 as Qt, unknown as R, flatMap$2 as Rt, Redacted as S, exec as Sn, tapError as St, Struct as T, HttpCodes as Tn, effect as Tt, value as U, succeed$5 as Ut, transformEffect$1 as V, map$4 as Vt, acquireRelease as W, try_$2 as Wt, catchTags as X, getOrUndefined$1 as Xt, catchTag as Y, getOrElse as Yt, catch_ as Z, isNone as Zt, Literal as _, info as _n, runPromise as _t, GitHubApiError as a, format$1 as an, gen as at, NullOr as b, setSecret as bn, suspend as bt, InvalidMaxCommentLengthError as c, assignProperty as cn, logInfo as ct, NixDixError as d, memoize as dn, mapEager as dt, none as en, flatMap as et, NixPathInfoError as f, pipe as fn, mapError as ft, BooleanLiterals as g, getState as gn, provide as gt, Boolean$1 as h, getInput as hn, promise as ht, AttributeParseError as i, toJson as in, fromResult as it, makeFilter as j, __require as jn, isFailReason as jt, isPattern as k, __esmMin as kn, fromReasons as kt, MissingAttributesError as l, dual as ln, logWarning as lt, ArraySchema as m, error as mn, orElseSucceed as mt, removeWorktree as n, Prototype as nn, fnUntraced as nt, InvalidCommentStrategyError as o, isObject as on, isEffect as ot, NotPullRequestContextError as p, debug as pn, option as pt, catchCause as q, flatMap$3 as qt, ArtifactError as r, PipeInspectableProto as rn, forEach as rt, InvalidDirectoryError as s, isTagged as sn, logError as st, GitService as t, some as tn, flatMapEager as tt, NixBuildError as u, identity as un, map as ut, Literals as v, setFailed as vn, scoped as vt, String$1 as w, HttpClient as wn, try_ as wt, Number$1 as x, warning as xn, sync as xt, NonEmptyString as y, setOutput as yn, succeed$1 as yt, Transformation as z, isFailure as zt };
 
-//# sourceMappingURL=git-wUctNEWW.js.map
+//# sourceMappingURL=git-Qeh66861.js.map
