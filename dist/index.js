@@ -1,4 +1,4 @@
-import { $ as failCause, $t as match, A as make$4, An as __exportAll, At as isDieReason, B as passthrough, Bt as isSuccess, C as SchemaError, Cn as BearerCredentialHandler, Ct as tryPromise, D as decodeUnknownEffect$1, Dn as require_tunnel, Dt as mergeAll, E as Union, En as require_undici, Et as merge$1, F as decodeTo, Ft as reasonAnnotations, G as all, Gt as Reference, H as Pointer, Ht as mapError, I as getIndexSignatureKeys, It as isCanonicalArrayIndex, J as catchEager, Jt as fromNullishOr, K as as, Kt as Service, L as toEncoded, Lt as fail$1, M as toCodecStringTree, Mn as __requireESM, Mt as makeDieReason, N as decodeUnknownEffect, Nn as __toCommonJS, Nt as makeFailReason, O as decodeUnknownResult, On as __commonJSMin, Ot as succeed$1, P as applyToSelfOrLastLinkEncoding, Pn as __toESM, Pt as pretty, Q as fail, Qt as map$5, R as unknown, Rt as flatMap$1, S as Redacted$1, Sn as exec, St as tapError, T as Struct, Tn as HttpCodes, Tt as effect, U as value, Ut as succeed$2, V as transformEffect, Vt as map$4, W as acquireRelease, Wt as try_, X as catchTags, Xt as getOrUndefined, Y as catchTag, Yt as getOrElse, Z as catch_, Zt as isNone, _ as Literal, _n as info, _t as runPromise, a as GitHubApiError, an as format, at as gen, b as NullOr, bn as setSecret, bt as suspend, c as InvalidMaxCommentLengthError, cn as assignProperty, ct as logInfo, d as NixDixError, dn as memoize$1, dt as mapEager, en as none, et as flatMap, f as NixPathInfoError, fn as pipe, ft as mapError$1, g as BooleanLiterals, gt as provide, h as Boolean$2, hn as getInput, ht as promise, i as AttributeParseError, in as toJson, it as fromResult, j as makeFilter, jt as isFailReason, k as isPattern, kn as __esmMin, kt as fromReasons, l as MissingAttributesError, ln as dual, lt as logWarning, m as ArraySchema, mn as error, mt as orElseSucceed, nn as Prototype, nt as fnUntraced, o as InvalidCommentStrategyError, on as isObject$2, ot as isEffect, p as NotPullRequestContextError, pn as debug, pt as option$1, q as catchCause, qt as flatMap$2, r as ArtifactError, rn as PipeInspectableProto, rt as forEach, s as InvalidDirectoryError, sn as isTagged, st as logError, t as GitService, tn as some$2, tt as flatMapEager, u as NixBuildError, un as identity, ut as map$3, v as Literals$1, vn as setFailed$1, vt as scoped, w as String$2, wn as HttpClient, wt as try_$1, x as Number$1, xn as warning, xt as sync, y as NonEmptyString, yn as setOutput, yt as succeed, z as Transformation, zt as isFailure } from "./assets/git-BiZdIVnG.js";
+import { $ as failCause, $t as match, A as make$4, An as __exportAll, At as isDieReason, B as passthrough, Bt as isSuccess, C as SchemaError, Cn as BearerCredentialHandler, Ct as try_$1, D as decodeUnknownEffect$1, Dn as require_tunnel, Dt as mergeAll, E as Union, En as require_undici, Et as merge$1, F as decodeTo, Ft as reasonAnnotations, G as all, Gt as Reference, H as Pointer, Ht as mapError, I as getIndexSignatureKeys, It as isCanonicalArrayIndex, J as catchEager, Jt as fromNullishOr, K as as, Kt as Service, L as toEncoded, Lt as fail$1, M as toCodecStringTree, Mn as __requireESM, Mt as makeDieReason, N as decodeUnknownEffect, Nn as __toCommonJS, Nt as makeFailReason, O as decodeUnknownResult, On as __commonJSMin, Ot as succeed$1, P as applyToSelfOrLastLinkEncoding, Pn as __toESM, Pt as pretty, Q as fail, Qt as map$5, R as unknown, Rt as flatMap$1, S as Redacted$1, Sn as exec, St as tryPromise, T as Struct, Tn as HttpCodes, Tt as effect, U as value, Ut as succeed$2, V as transformEffect, Vt as map$4, W as acquireRelease, Wt as try_, X as catchTags, Xt as getOrUndefined, Y as catchTag, Yt as getOrElse, Z as catch_, Zt as isNone, _ as Literal, _n as info, _t as scoped, a as GitHubApiError, an as format, at as isEffect, b as NullOr, bn as setSecret, bt as sync, c as InvalidMaxCommentLengthError, cn as assignProperty, ct as logWarning, d as NixDixError, dn as memoize$1, dt as mapError$1, en as none, et as flatMap, f as NixPathInfoError, fn as pipe, ft as option$1, g as BooleanLiterals, gt as runPromise, h as Boolean$2, hn as getInput, ht as provide, i as AttributeParseError, in as toJson, it as gen, j as makeFilter, jt as isFailReason, k as isPattern, kn as __esmMin, kt as fromReasons, l as MissingAttributesError, ln as dual, lt as map$3, m as ArraySchema, mn as error, mt as promise, nn as Prototype, nt as forEach, o as InvalidCommentStrategyError, on as isObject$2, ot as logError, p as NotPullRequestContextError, pn as debug, pt as orElseSucceed, q as catchCause, qt as flatMap$2, r as ArtifactError, rn as PipeInspectableProto, rt as fromResult, s as InvalidDirectoryError, sn as isTagged, st as logInfo, t as GitService, tn as some$2, tt as flatMapEager, u as NixBuildError, un as identity, ut as mapEager, v as Literals$1, vn as setFailed$1, vt as succeed, w as String$2, wn as HttpClient, wt as void_, x as Number$1, xn as warning, xt as tapError, y as NonEmptyString, yn as setOutput, yt as suspend, z as Transformation, zt as isFailure } from "./assets/git-Bj88clKM.js";
 import * as fs$1 from "fs";
 import { existsSync, readFileSync } from "fs";
 import * as crypto from "crypto";
@@ -579,10 +579,11 @@ function fromEnvRecord(env, options) {
 *
 * **Details**
 *
-* Path segments are joined with `_` for direct lookup, and env var names are
-* also split on `_` to build a trie for child key discovery. This means
-* `DATABASE_HOST=localhost` is accessible at both path `["DATABASE_HOST"]`
-* and `["DATABASE", "HOST"]`. If all immediate children of a trie node have
+* Path segments are joined with `_` for lookup, and env var names are split on
+* `_` for child key discovery. This means `DATABASE_HOST=localhost` is
+* accessible at both path `["DATABASE_HOST"]` and `["DATABASE", "HOST"]`, and
+* the children of `MY_APP_HOST` and `MY_APP_PORT` are found at both
+* `["MY_APP"]` and `["MY", "APP"]`. If all immediate children of a node have
 * purely numeric names, the node is reported as an `Array`; otherwise as a
 * `Record`.
 *
@@ -605,6 +606,11 @@ function fromEnvRecord(env, options) {
 * {@link constantCase}, reuse that snapshot and do not observe later
 * environment changes. Use `fromEnvRecord({ ...process.env })` to take the
 * snapshot at a chosen moment.
+*
+* Discovered child keys never contain `_`, because `API_KEY` cannot be told
+* apart from `API` containing `KEY`. A record schema at `["MY_APP"]` therefore
+* sees the key `API` for `MY_APP_API_KEY`. Use a struct that declares `API_KEY`
+* to read such variables.
 *
 * **Example** (Reading from a custom env record)
 *
@@ -661,17 +667,16 @@ function buildEnvTrie(env) {
 function nodeAtEnv(trie, env, path, preserveEmptyStrings) {
 	const key = path.map(String).join("_");
 	const leafValue = emptyStringAsMissing(Object.hasOwn(env, key) ? env[key] : void 0, preserveEmptyStrings);
-	const trieNode = trieNodeAt(trie, path);
+	const trieNode = path.length === 0 ? trie : trieNodeAt(trie, key.split("_"));
 	const children = trieNode?.children ? Object.keys(trieNode.children) : [];
 	if (children.length === 0) return leafValue === void 0 ? void 0 : makeValue(leafValue);
 	if (children.every(isCanonicalArrayIndex)) return makeArray(Math.max(...children.map((k) => parseInt(k, 10))) + 1, leafValue);
 	return makeRecord(new Set(children), leafValue);
 }
-function trieNodeAt(root, path) {
-	if (path.length === 0) return root;
+function trieNodeAt(root, segments) {
 	let node = root;
-	for (const seg of path) {
-		node = node?.children?.[String(seg)];
+	for (const segment of segments) {
+		node = node.children?.[segment];
 		if (!node) return void 0;
 	}
 	return node;
@@ -866,7 +871,22 @@ var loadCursor = (provider, path) => provider.load(path).pipe(mapReasons((reason
 	node,
 	toString: cursorToString
 })));
-var loadChildCursor = (cursor, segment) => loadCursor(cursor.provider, [...cursor.path, segment]);
+function loadChildren(cursor, keys) {
+	const children = keys ?? (cursor.node?._tag === "Array" ? cursor.node : void 0);
+	if (!children) return void_;
+	const out = keys ? {} : [];
+	const loop = (i) => {
+		if (i < children.length) {
+			const key = keys ? keys[i] : i;
+			return flatMap(loadCursor(cursor.provider, [...cursor.path, key]), (child) => {
+				if (!keys || child.node !== void 0) assignProperty(out, key, child);
+				return loop(i + 1);
+			});
+		}
+		return succeed(out);
+	};
+	return loop(0);
+}
 var decodeFromCursor = (ast, decode) => decodeTo(unknown, ast, new Transformation(transformEffect((input) => decode(input)), passthrough()));
 var isScalarInput = (ast) => {
 	switch (ast._tag) {
@@ -891,35 +911,19 @@ var toConfigCursorAST = /*#__PURE__*/ memoize$1((root) => {
 	const recur = applyToSelfOrLastLinkEncoding((ast) => {
 		seen.add(ast);
 		switch (ast._tag) {
-			case "Objects": {
-				const materialize = fnUntraced(function* (cursor) {
-					if (cursor.node?._tag !== "Record") return;
-					const node = cursor.node;
-					const keys = /* @__PURE__ */ new Set();
-					for (const property of ast.propertySignatures) if (typeof property.name === "string") keys.add(property.name);
-					if (ast.indexSignatures.length > 0) {
-						const input = {};
-						for (const key of node.keys) assignProperty(input, key, void 0);
-						for (const is of ast.indexSignatures) for (const key of getIndexSignatureKeys(input, is.parameter)) if (typeof key === "string") keys.add(key);
-					}
-					const out = {};
-					for (const key of keys) {
-						const child = yield* loadChildCursor(cursor, key);
-						if (child.node !== void 0) assignProperty(out, key, child);
-					}
-					return out;
-				});
-				return decodeFromCursor(ast.recur(recur, (ast) => ast), materialize);
-			}
-			case "Arrays": {
-				const materialize = fnUntraced(function* (cursor) {
-					if (cursor.node?._tag !== "Array") return;
-					const out = [];
-					for (let i = 0; i < cursor.node.length; i++) out.push(yield* loadChildCursor(cursor, i));
-					return out;
-				});
-				return decodeFromCursor(ast.recur(recur), materialize);
-			}
+			case "Objects": return decodeFromCursor(ast.recur(recur, (ast) => ast), (cursor) => suspend(() => {
+				if (cursor.node?._tag !== "Record") return void_;
+				const node = cursor.node;
+				const keys = /* @__PURE__ */ new Set();
+				for (const property of ast.propertySignatures) if (typeof property.name === "string") keys.add(property.name);
+				if (ast.indexSignatures.length > 0) {
+					const input = {};
+					for (const key of node.keys) assignProperty(input, key, void 0);
+					for (const is of ast.indexSignatures) for (const key of getIndexSignatureKeys(input, is.parameter)) if (typeof key === "string") keys.add(key);
+				}
+				return loadChildren(cursor, [...keys]);
+			}));
+			case "Arrays": return decodeFromCursor(ast.recur(recur), (cursor) => suspend(() => loadChildren(cursor)));
 			case "Union":
 				for (const member of ast.types) recur(member);
 				if (!isScalarInput(ast)) return ast.recur(recur);
