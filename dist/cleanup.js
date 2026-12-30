@@ -1,4 +1,4 @@
-import { Z as catch_, _t as runPromise, at as gen, ct as logInfo, gn as getState, n as removeWorktree, xn as warning, xt as sync } from "./assets/git-BiZdIVnG.js";
+import { Z as catch_, bt as sync, gn as getState, gt as runPromise, it as gen, n as removeWorktree, st as logInfo, xn as warning } from "./assets/git-Bj88clKM.js";
 // src/cleanup.ts
 var cleanup = gen(function* () {
 	const worktreePath = yield* sync(() => getState("worktreePath"));
